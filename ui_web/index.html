@@ -568,6 +568,16 @@
           </div>
 
           <div class="stage-right-tools">
+            <div class="dual-mode-tools" id="dualModeTools" style="display:none;gap:6px;align-items:center;">
+              <div class="segmented" id="dualSrcGroup" style="margin-bottom:0;width:210px;">
+                <button class="seg-btn active" data-dualsrc="live">Live All-FX</button>
+                <button class="seg-btn" data-dualsrc="exact">Exact C++ Clip</button>
+              </div>
+              <button class="btn btn-accent btn-sm" id="btnRenderDualClip" title="Render fast C++ preview video with all enabled effects">
+                <svg class="ico" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+                Render Exact Clip
+              </button>
+            </div>
             <div class="zoom-group" id="zoomGroup" style="display:none;">
               <button class="btn btn-ghost btn-sm active" data-zoom="1">1×</button>
               <button class="btn btn-ghost btn-sm" data-zoom="2">2×</button>
@@ -614,7 +624,7 @@
               <div class="dual-video-box">
                 <video id="videoDualFx" playsinline muted></video>
                 <canvas id="dualFxCanvas"></canvas>
-                <div class="tag-after">WITH EFFECTS</div>
+                <div class="tag-after" id="dualRightTag">ALL EFFECTS (LIVE)</div>
               </div>
             </div>
           </div>

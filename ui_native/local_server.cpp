@@ -682,6 +682,77 @@ void LocalServer::handleClient(uintptr_t rawSock) {
             {"frame", frame},
         });
       }
+    } else if (method == "POST" && path == "/api/preview-clip") {
+      auto t0 = std::chrono::steady_clock::now();
+      auto j = json::parse(body);
+      const uint64_t seq = previewSeq_.fetch_add(1) + 1;
+      {
+        std::lock_guard lk(previewMutex_);
+        if (activePreviewProc_) TerminateProcess(activePreviewProc_, 1);
+      }
+
+      std::string video = j.value("video", std::string(""));
+      int scale = j.value("scale", 1);
+      std::string upscaler = j.value("upscaler", std::string("mfsr"));
+      bool progressive = j.value("progressive", false);
+      std::string denoise = j.value("denoise", std::string("auto"));
+      std::string deblock = j.value("deblock", std::string("auto"));
+      double sharpen = j.value("sharpen", 0.0);
+      bool halo = j.value("halo", true);
+      int maxFrames = j.value("max_frames", 240);
+      int ramGb = j.value("ram_gb", 8);
+
+      fs::path wmPath = tempDir_ / (L"wm_clip_" + std::to_wstring(seq) + L".json");
+      fs::path clipMp4 = tempDir_ / (L"prev_clip_" + std::to_wstring(seq) + L".mp4");
+
+      std::vector<std::string> args = {
+          "upscale", video,
+          "--output", wideToUtf8(clipMp4.wstring()),
+          "--scale", std::to_string(scale),
+          "--codec", "libx264",
+          "--crf", "22",
+          "--enc-preset", "ultrafast",
+          "--ram-gb", std::to_string(ramGb),
+          "--max-frames", std::to_string(maxFrames),
+          "--no-validate",
+          "--overwrite",
+          "-q",
+      };
+      if (scale > 1) {
+        args.push_back("--upscaler"); args.push_back(upscaler);
+        args.push_back("--denoise"); args.push_back(denoise);
+        args.push_back("--deblock"); args.push_back(deblock);
+        args.push_back("--sharpen"); args.push_back(std::to_string(sharpen));
+        if (progressive) args.push_back("--progressive");
+        if (!halo) args.push_back("--no-halo");
+      }
+      if (j.contains("watermark_config")) {
+        std::ofstream wf(wmPath);
+        wf << j["watermark_config"].dump();
+        wf.close();
+        args.push_back("--wm-config");
+        args.push_back(wideToUtf8(wmPath.wstring()));
+      }
+
+      std::string out;
+      int rc = runChildProcess(cliExe_, args, &out, &previewMutex_, &activePreviewProc_);
+      std::error_code ec;
+      fs::remove(wmPath, ec);
+
+      if (seq != previewSeq_.load()) {
+        fs::remove(clipMp4, ec);
+        sendJson(s, 200, {{"ok", false}, {"superseded", true}});
+      } else if (rc != 0) {
+        sendJson(s, 500, {{"ok", false}, {"error", out}});
+      } else {
+        auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count();
+        std::string cPath = wideToUtf8(clipMp4.wstring());
+        sendJson(s, 200, {
+            {"ok", true},
+            {"clip_url", "/api/video?path=" + urlEncode(cPath)},
+            {"elapsed_ms", ms},
+        });
+      }
     } else if (method == "POST" && path == "/api/jobs/start") {
       bool alreadyRunning = false;
       {

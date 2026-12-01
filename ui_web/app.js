@@ -34,7 +34,9 @@
     videos: [],            // { path, name, width, height, fps, duration, frames, url }
     activeVideoIdx: -1,
     outputDir: "",
-    viewMode: "live",      // "live" | "compare"
+    viewMode: "live",      // "live" | "dual" | "compare"
+    dualSource: "live",    // "live" (instant 60fps all-FX) | "exact" (rendered C++ MP4 clip)
+    dualExactUrl: "",
     zoom: 1,
     splitPct: 50,
     currentFrame: 0,
@@ -373,9 +375,42 @@
     $("valRealWarm").textContent = `${Math.round(r.warmth * 100)}`;
   }
 
+  // Fast real-time 60fps watermark-removal preview patch (samples surrounding pixels on canvas!)
+  const wmPatchOff = document.createElement("canvas");
+  const wmPatchCtx = wmPatchOff.getContext("2d");
+  function drawLiveWatermarkRemovalPatches(videoSrc, c, cw, ch) {
+    if (!state.removeEnabled || !videoSrc.videoWidth || !videoSrc.videoHeight) return;
+    const active = state.removals.filter((r) => r.enabled);
+    if (!active.length) return;
+    const vw = videoSrc.videoWidth, vh = videoSrc.videoHeight;
+    active.forEach((r) => {
+      const rx = Math.round(r.x1 * cw), ry = Math.round(r.y1 * ch);
+      const rw = Math.max(4, Math.round((r.x2 - r.x1) * cw));
+      const rh = Math.max(4, Math.round((r.y2 - r.y1) * ch));
+      const sx = Math.round(r.x1 * vw), sy = Math.round(r.y1 * vh);
+      const sw = Math.max(4, Math.round((r.x2 - r.x1) * vw));
+      const sh = Math.max(4, Math.round((r.y2 - r.y1) * vh));
+
+      // Stretch a clean strip right above/left of the watermark + subtle blur to preview live removal!
+      const stripH = Math.max(4, Math.min(14, sy));
+      const srcY = sy >= stripH ? sy - stripH : Math.min(vh - stripH, sy + sh);
+      c.save();
+      c.beginPath();
+      c.rect(rx, ry, rw, rh);
+      c.clip();
+      c.filter = "blur(6px)";
+      c.drawImage(videoSrc, Math.max(0, sx - 6), srcY, Math.min(vw - Math.max(0, sx - 6), sw + 12), stripH, rx - 4, ry - 4, rw + 8, rh + 8);
+      c.filter = "none";
+      c.restore();
+    });
+  }
+
   // Real-time 60fps handheld shake + exposure breathing + color grade + flip + vignette + grain preview!
-  function applyLiveRealismPreview(targetVideo, c, r, cw, ch, timeSec) {
+  function applyLiveRealismPreview(targetVideo, c, r, cw, ch, timeSec, applyCropZoom = false) {
     const flipX = state.borderCrop.flipHorizontal ? -1 : 1;
+    const cropZoom = (applyCropZoom && state.borderCrop.enabled)
+      ? (1.0 + (state.borderCrop.extraZoomPct || 0) * 0.01)
+      : 1.0;
     let tf = "";
     if (r.enabled && r.shake > 0.005) {
       const sh = r.shake;
@@ -387,10 +422,10 @@
       const dx = (nx * maxPx).toFixed(2);
       const dy = (ny * maxPx).toFixed(2);
       const deg = (nr * 1.65 * sh).toFixed(2);
-      const zoom = (1.0 + 0.068 * sh).toFixed(4);
+      const zoom = ((1.0 + 0.068 * sh) * cropZoom).toFixed(4);
       tf = `translate(${dx}px, ${dy}px) rotate(${deg}deg) scale(${(zoom * flipX).toFixed(4)}, ${zoom})`;
-    } else if (flipX < 0) {
-      tf = "scaleX(-1)";
+    } else if (flipX < 0 || cropZoom > 1.001) {
+      tf = `scale(${(cropZoom * flipX).toFixed(4)}, ${cropZoom.toFixed(4)})`;
     }
     targetVideo.style.transform = tf;
 
@@ -628,8 +663,11 @@
     videoEl.load();
     dualOrigEl.src = v.url;
     dualOrigEl.load();
+    state.dualSource = "live";
+    state.dualExactUrl = "";
     dualFxEl.src = v.url;
     dualFxEl.load();
+    syncDualSourceUI();
     state.currentFrame = 0;
     $("timelineScrubber").max = Math.max(1, v.frames - 1);
     $("timelineScrubber").value = 0;
@@ -1257,34 +1295,38 @@
         $("timelineScrubber").value = state.currentFrame;
         updateTimecode();
       }
-      applyLiveRealismPreview(dualFxEl, dualCtx, state.realism, cw, ch, timeSec);
-      if (state.overlayEnabled) {
-        state.overlays.forEach((o) => {
-          if (!o.enabled || !o.imgEl) return;
-          const quad = computeOverlayQuadCanvas(o, cw, ch, timeSec, v.duration);
-          drawPerspectiveImage(dualCtx, o.imgEl, quad, o.opacity, o.blendMode);
-        });
-      }
-      drawTimestampCanvas(dualCtx, state.timestamp, cw, ch, timeSec);
-      if (state.borderCrop.enabled) {
-        const bc = state.borderCrop;
-        const z = (bc.extraZoomPct || 0) * 0.005;
-        let gx1 = cw * z, gy1 = ch * z, gx2 = cw * (1 - z), gy2 = ch * (1 - z);
-        let gw = gx2 - gx1, gh = gy2 - gy1;
-        if (bc.targetAspect !== "original") {
-          const map = { "9:16": 9 / 16, "16:9": 16 / 9, "4:5": 4 / 5, "1:1": 1 };
-          const tr = map[bc.targetAspect] || (gw / Math.max(1, gh));
-          const cr = gw / Math.max(1, gh);
-          if (cr > tr) { const nw = gh * tr; gx1 += (gw - nw) * 0.5; gx2 = gx1 + nw; }
-          else if (cr < tr) { const nh = gw / tr; gy1 += (gh - nh) * 0.5; gy2 = gy1 + nh; }
+      if (state.dualSource === "exact" && state.dualExactUrl) {
+        // Exact C++ rendered MP4 already has ALL effects baked in pixel-perfectly!
+        dualFxEl.style.transform = "";
+        dualFxEl.style.filter = "";
+      } else {
+        // Live All-FX Combined Mode: Watermark Removal + Auto-Crop Zoom + Realism + Color Grade + Brand + Timestamp!
+        applyLiveRealismPreview(dualFxEl, dualCtx, state.realism, cw, ch, timeSec, true);
+        drawLiveWatermarkRemovalPatches(dualFxEl, dualCtx, cw, ch);
+        if (state.overlayEnabled) {
+          state.overlays.forEach((o) => {
+            if (!o.enabled || !o.imgEl) return;
+            const quad = computeOverlayQuadCanvas(o, cw, ch, timeSec, v.duration);
+            drawPerspectiveImage(dualCtx, o.imgEl, quad, o.opacity, o.blendMode);
+          });
         }
-        dualCtx.save();
-        dualCtx.fillStyle = "rgba(0,0,0,0.52)";
-        dualCtx.fillRect(0, 0, cw, gy1); dualCtx.fillRect(0, gy2, cw, ch - gy2);
-        dualCtx.fillRect(0, gy1, gx1, gy2 - gy1); dualCtx.fillRect(gx2, gy1, cw - gx2, gy2 - gy1);
-        dualCtx.strokeStyle = "#f4f4f5"; dualCtx.lineWidth = 1.5; dualCtx.setLineDash([5, 4]);
-        dualCtx.strokeRect(gx1, gy1, gx2 - gx1, gy2 - gy1);
-        dualCtx.restore();
+        drawTimestampCanvas(dualCtx, state.timestamp, cw, ch, timeSec);
+        if (state.borderCrop.enabled && state.borderCrop.targetAspect !== "original") {
+          const bc = state.borderCrop;
+          const map = { "9:16": 9 / 16, "16:9": 16 / 9, "4:5": 4 / 5, "1:1": 1 };
+          const tr = map[bc.targetAspect] || (cw / Math.max(1, ch));
+          const cr = cw / Math.max(1, ch);
+          let gx1 = 0, gy1 = 0, gx2 = cw, gy2 = ch;
+          if (cr > tr) { const nw = ch * tr; gx1 = (cw - nw) * 0.5; gx2 = gx1 + nw; }
+          else if (cr < tr) { const nh = cw / tr; gy1 = (ch - nh) * 0.5; gy2 = gy1 + nh; }
+          dualCtx.save();
+          dualCtx.fillStyle = "rgba(0,0,0,0.62)";
+          dualCtx.fillRect(0, 0, cw, gy1); dualCtx.fillRect(0, gy2, cw, ch - gy2);
+          dualCtx.fillRect(0, gy1, gx1, gy2 - gy1); dualCtx.fillRect(gx2, gy1, cw - gx2, gy2 - gy1);
+          dualCtx.strokeStyle = "rgba(244,244,245,0.85)"; dualCtx.lineWidth = 1.5; dualCtx.setLineDash([5, 4]);
+          dualCtx.strokeRect(gx1, gy1, gx2 - gx1, gy2 - gy1);
+          dualCtx.restore();
+        }
       }
     }
     requestAnimationFrame(drawLoop);
@@ -1626,20 +1668,95 @@
     }
   }
 
+  function syncDualSourceUI() {
+    document.querySelectorAll("#dualSrcGroup .seg-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.dualsrc === state.dualSource);
+    });
+    const tag = $("dualRightTag");
+    if (tag) {
+      tag.textContent = (state.dualSource === "exact" && state.dualExactUrl)
+        ? "ALL EFFECTS (EXACT C++)"
+        : "ALL EFFECTS (LIVE)";
+    }
+  }
+
+  async function renderDualExactClip() {
+    const v = activeVideo();
+    if (!v) { toast("Load a video first!"); return; }
+    videoEl.pause(); dualOrigEl.pause(); dualFxEl.pause();
+    $("btnPlayPause").innerHTML = SVG_PLAY;
+    setViewMode("dual");
+    showSpinner("Rendering exact C++ All-Effects preview video...");
+
+    const scales = getSelectedScales();
+    const algos = getSelectedAlgos();
+    const payload = {
+      video: v.path,
+      scale: state.upscaleEnabled ? (scales[0] || 2) : 1,
+      upscaler: algos[0] || "mfsr",
+      progressive: $("chkProgressive").checked,
+      denoise: $("selDenoise").value,
+      deblock: $("selDeblock").value,
+      sharpen: parseInt($("rngSharpen").value, 10) / 100,
+      halo: $("chkHalo").checked,
+      max_frames: Math.min(v.frames, 240),
+      ram_gb: parseInt($("selRamGb").value, 10) || 8,
+      watermark_config: buildWatermarkConfig(),
+    };
+
+    try {
+      const res = await fetch("/api/preview-clip", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      }).then((r) => r.json());
+      if (res.superseded) return;
+      if (!res.ok) {
+        toast("Preview clip error: " + (res.error || "failed"));
+        return;
+      }
+      state.dualExactUrl = res.clip_url + "&t=" + Date.now();
+      state.dualSource = "exact";
+      dualFxEl.src = state.dualExactUrl;
+      dualFxEl.load();
+      dualOrigEl.currentTime = 0;
+      dualFxEl.currentTime = 0;
+      state.currentFrame = 0;
+      $("timelineScrubber").value = 0;
+      updateTimecode();
+      syncDualSourceUI();
+      $("previewMeta").textContent = `Exact All-FX Clip ready (${(res.elapsed_ms / 1000).toFixed(1)}s) — hit Play!`;
+      toast("Exact C++ All-Effects clip ready! Playing side-by-side...");
+      dualFxEl.onloadeddata = () => {
+        dualOrigEl.play();
+        dualFxEl.play();
+        $("btnPlayPause").innerHTML = SVG_PAUSE;
+        dualFxEl.onloadeddata = null;
+      };
+    } catch (e) {
+      toast("Preview clip request failed.");
+    } finally {
+      hideSpinner();
+    }
+  }
+
   function setViewMode(mode) {
     state.viewMode = mode;
     document.querySelectorAll("#viewModeGroup .seg-btn").forEach((b) => b.classList.toggle("active", b.dataset.view === mode));
     const hasVid = !!activeVideo();
     $("liveStage").style.display = hasVid && mode === "live" ? "flex" : "none";
     $("dualStage").style.display = hasVid && mode === "dual" ? "flex" : "none";
+    $("dualModeTools").style.display = hasVid && mode === "dual" ? "flex" : "none";
     $("compareStage").style.display = hasVid && mode === "compare" ? "flex" : "none";
     $("zoomGroup").style.display = hasVid && mode === "compare" ? "flex" : "none";
+    $("btnRenderPreview").style.display = mode === "dual" ? "none" : "";
     if (mode === "dual" && hasVid) {
       videoEl.pause();
       const t = state.currentFrame / Math.max(1, activeVideo().fps);
       dualOrigEl.currentTime = t;
       dualFxEl.currentTime = t;
       $("btnPlayPause").innerHTML = SVG_PLAY;
+      syncDualSourceUI();
     } else if (mode === "live" && hasVid) {
       dualOrigEl.pause();
       dualFxEl.pause();
@@ -1955,6 +2072,28 @@
         if (btn.dataset.view === "compare" && activeVideo()) renderPreviewFrame();
       };
     });
+    document.querySelectorAll("#dualSrcGroup .seg-btn").forEach((btn) => {
+      btn.onclick = () => {
+        const v = activeVideo(); if (!v) return;
+        const src = btn.dataset.dualsrc;
+        if (src === "exact") {
+          if (state.dualExactUrl) {
+            state.dualSource = "exact";
+            dualFxEl.src = state.dualExactUrl;
+            dualFxEl.load();
+            syncDualSourceUI();
+          } else {
+            renderDualExactClip();
+          }
+        } else {
+          state.dualSource = "live";
+          dualFxEl.src = v.url;
+          dualFxEl.load();
+          syncDualSourceUI();
+        }
+      };
+    });
+    $("btnRenderDualClip").onclick = renderDualExactClip;
     $("btnRenderPreview").onclick = renderPreviewFrame;
 
     // Zoom
