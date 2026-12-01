@@ -375,14 +375,43 @@
     $("valRealWarm").textContent = `${Math.round(r.warmth * 100)}`;
   }
 
-  // Fast real-time 60fps watermark-removal preview patch (samples surrounding pixels on canvas!)
-  const wmPatchOff = document.createElement("canvas");
-  const wmPatchCtx = wmPatchOff.getContext("2d");
-  function drawLiveWatermarkRemovalPatches(videoSrc, c, cw, ch) {
+  // Computes exact live camera-shake / flip / crop-zoom transform parameters (matching C++ 1:1)
+  function computeLiveTransform(r, cw, ch, timeSec, applyCropZoom = false) {
+    const flipX = state.borderCrop.flipHorizontal ? -1 : 1;
+    const cropZoom = (applyCropZoom && state.borderCrop.enabled)
+      ? (1.0 + (state.borderCrop.extraZoomPct || 0) * 0.01)
+      : 1.0;
+    let dx = 0, dy = 0, deg = 0, zoom = cropZoom;
+    if (r.enabled && r.shake > 0.005) {
+      const sh = r.shake;
+      const t = timeSec * r.shakeFreq;
+      const nx = 0.55 * Math.sin(t * 2.13) + 0.30 * Math.sin(t * 5.71 + 1.3) + 0.15 * Math.sin(t * 13.4 + 0.7);
+      const ny = 0.55 * Math.cos(t * 1.87 + 0.5) + 0.30 * Math.sin(t * 4.93 + 2.1) + 0.15 * Math.cos(t * 11.8 + 1.9);
+      const nr = 0.65 * Math.sin(t * 1.41 + 0.9) + 0.35 * Math.cos(t * 4.17 + 2.4);
+      const maxPx = Math.min(cw, ch) * 0.024 * sh;
+      dx = nx * maxPx;
+      dy = ny * maxPx;
+      deg = nr * 1.65 * sh;
+      zoom = (1.0 + 0.068 * sh) * cropZoom;
+    }
+    return { dx, dy, deg, zoom, flipX };
+  }
+
+  // Fast real-time 60fps watermark-removal preview patch — applied in VIDEO SPACE (BEFORE camera shake, matching C++!)
+  function drawLiveWatermarkRemovalPatches(videoSrc, c, cw, ch, tf) {
     if (!state.removeEnabled || !videoSrc.videoWidth || !videoSrc.videoHeight) return;
     const active = state.removals.filter((r) => r.enabled);
     if (!active.length) return;
     const vw = videoSrc.videoWidth, vh = videoSrc.videoHeight;
+
+    // Apply the exact same video-element transform so the removal patch stays 100% locked onto the watermark during shake/zoom/flip!
+    c.save();
+    if (tf) {
+      c.translate(cw * 0.5 + tf.dx, ch * 0.5 + tf.dy);
+      c.rotate((tf.deg * Math.PI) / 180);
+      c.scale(tf.zoom * tf.flipX, tf.zoom);
+      c.translate(-cw * 0.5, -ch * 0.5);
+    }
     active.forEach((r) => {
       const rx = Math.round(r.x1 * cw), ry = Math.round(r.y1 * ch);
       const rw = Math.max(4, Math.round((r.x2 - r.x1) * cw));
@@ -391,7 +420,6 @@
       const sw = Math.max(4, Math.round((r.x2 - r.x1) * vw));
       const sh = Math.max(4, Math.round((r.y2 - r.y1) * vh));
 
-      // Stretch a clean strip right above/left of the watermark + subtle blur to preview live removal!
       const stripH = Math.max(4, Math.min(14, sy));
       const srcY = sy >= stripH ? sy - stripH : Math.min(vh - stripH, sy + sh);
       c.save();
@@ -403,31 +431,19 @@
       c.filter = "none";
       c.restore();
     });
+    c.restore();
   }
 
   // Real-time 60fps handheld shake + exposure breathing + color grade + flip + vignette + grain preview!
-  function applyLiveRealismPreview(targetVideo, c, r, cw, ch, timeSec, applyCropZoom = false) {
-    const flipX = state.borderCrop.flipHorizontal ? -1 : 1;
-    const cropZoom = (applyCropZoom && state.borderCrop.enabled)
-      ? (1.0 + (state.borderCrop.extraZoomPct || 0) * 0.01)
-      : 1.0;
-    let tf = "";
-    if (r.enabled && r.shake > 0.005) {
-      const sh = r.shake;
-      const t = timeSec * r.shakeFreq;
-      const nx = 0.55 * Math.sin(t * 2.13) + 0.30 * Math.sin(t * 5.71 + 1.3) + 0.15 * Math.sin(t * 13.4 + 0.7);
-      const ny = 0.55 * Math.cos(t * 1.87 + 0.5) + 0.30 * Math.sin(t * 4.93 + 2.1) + 0.15 * Math.cos(t * 11.8 + 1.9);
-      const nr = 0.65 * Math.sin(t * 1.41 + 0.9) + 0.35 * Math.cos(t * 4.17 + 2.4);
-      const maxPx = Math.min(cw, ch) * 0.024 * sh;
-      const dx = (nx * maxPx).toFixed(2);
-      const dy = (ny * maxPx).toFixed(2);
-      const deg = (nr * 1.65 * sh).toFixed(2);
-      const zoom = ((1.0 + 0.068 * sh) * cropZoom).toFixed(4);
-      tf = `translate(${dx}px, ${dy}px) rotate(${deg}deg) scale(${(zoom * flipX).toFixed(4)}, ${zoom})`;
-    } else if (flipX < 0 || cropZoom > 1.001) {
-      tf = `scale(${(cropZoom * flipX).toFixed(4)}, ${cropZoom.toFixed(4)})`;
+  function applyLiveRealismPreview(targetVideo, c, r, cw, ch, timeSec, applyCropZoom = false, suppressShakeForEdit = false) {
+    const tf = suppressShakeForEdit
+      ? { dx: 0, dy: 0, deg: 0, zoom: 1, flipX: 1 }
+      : computeLiveTransform(r, cw, ch, timeSec, applyCropZoom);
+    if (tf.dx !== 0 || tf.dy !== 0 || tf.deg !== 0 || tf.zoom !== 1 || tf.flipX !== 1) {
+      targetVideo.style.transform = `translate(${tf.dx.toFixed(2)}px, ${tf.dy.toFixed(2)}px) rotate(${tf.deg.toFixed(2)}deg) scale(${(tf.zoom * tf.flipX).toFixed(4)}, ${tf.zoom.toFixed(4)})`;
+    } else {
+      targetVideo.style.transform = "";
     }
-    targetVideo.style.transform = tf;
 
     const cg = state.colorGrade;
     let bright = 1.0, cont = 1.0, sat = 1.0, sepia = 0.0, hue = 0.0;
@@ -447,7 +463,7 @@
       ? `brightness(${bright.toFixed(3)}) contrast(${cont.toFixed(3)}) saturate(${sat.toFixed(3)}) sepia(${sepia.toFixed(3)}) hue-rotate(${hue.toFixed(1)}deg)`
       : "";
 
-    if (!r.enabled) return;
+    if (!r.enabled) return tf;
 
     if (r.vignette > 0.01) {
       const grad = c.createRadialGradient(cw * 0.5, ch * 0.5, Math.min(cw, ch) * 0.25, cw * 0.5, ch * 0.5, Math.max(cw, ch) * 0.72);
@@ -469,6 +485,7 @@
       }
       c.restore();
     }
+    return tf;
   }
 
   function buildTsTemplates() {
@@ -1155,10 +1172,16 @@
       }
 
       // 0. Live 60fps Phone POV Realism FX Preview
-      applyLiveRealismPreview(videoEl, ctx, state.realism, cw, ch, timeSec);
+      // When editing watermark removal boxes on the Remove tab, keep video steady so boxes align pixel-accurately
+      // with original pixels (C++ engine ALWAYS removes watermarks BEFORE applying camera shake!).
+      const onRemoveTab = document.querySelector('.tab[data-tab="remove"]').classList.contains("active");
+      const suppressShake = onRemoveTab && state.removeEnabled;
+      const liveTf = applyLiveRealismPreview(videoEl, ctx, state.realism, cw, ch, timeSec, false, suppressShake);
 
-      // 1. Draw Watermark Removal Boxes (with 8 handles + draggable title bar)
-      if (state.removeEnabled) state.removals.forEach((r) => {
+      // 1. Draw Watermark Removal Boxes (only shown when on Remove tab, or live-removed when on other tabs!)
+      if (state.removeEnabled) {
+        if (onRemoveTab) {
+          state.removals.forEach((r) => {
         if (!r.enabled) return;
         const x1 = r.x1 * cw, y1 = r.y1 * ch, x2 = r.x2 * cw, y2 = r.y2 * ch;
         const mx = (x1 + x2) * 0.5, my = (y1 + y2) * 0.5;
@@ -1199,7 +1222,12 @@
           });
         }
         ctx.restore();
-      });
+          });
+        } else {
+          // On other tabs (Realism, Time, Brand, Upscale), show the watermark ALREADY REMOVED locked onto the shaken video!
+          drawLiveWatermarkRemovalPatches(videoEl, ctx, cw, ch, liveTf);
+        }
+      }
 
       // 2. Draw Custom Brand Overlays (2D / 3D Perspective / Motion)
       if (state.overlayEnabled) state.overlays.forEach((o) => {
@@ -1304,9 +1332,9 @@
         dualFxEl.style.transform = "";
         dualFxEl.style.filter = "";
       } else {
-        // Live All-FX Combined Mode: Watermark Removal + Auto-Crop Zoom + Realism + Color Grade + Brand + Timestamp!
-        applyLiveRealismPreview(dualFxEl, dualCtx, state.realism, cw, ch, timeSec, true);
-        drawLiveWatermarkRemovalPatches(dualFxEl, dualCtx, cw, ch);
+        // Live All-FX Combined Mode: Watermark Removal (locked in video space BEFORE shake!) + Auto-Crop Zoom + Realism + Color Grade + Brand + Timestamp!
+        const dualTf = applyLiveRealismPreview(dualFxEl, dualCtx, state.realism, cw, ch, timeSec, true, false);
+        drawLiveWatermarkRemovalPatches(dualFxEl, dualCtx, cw, ch, dualTf);
         if (state.overlayEnabled) {
           state.overlays.forEach((o) => {
             if (!o.enabled || !o.imgEl) return;
