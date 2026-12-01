@@ -6,6 +6,16 @@
 #include <ctime>
 #include <fstream>
 
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
+
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 #include <opencv2/photo.hpp>
@@ -451,81 +461,190 @@ std::string formatTimestampText(const TimestampConfig& ts, double timeSec) {
   return out;
 }
 
+#ifdef _WIN32
+// Renders crisp 2x-supersampled TrueType text (Consolas / Segoe UI / Courier New)
+// into a grayscale alpha mask (CV_8UC1) — 100% matching the WebView2 Canvas preview!
+cv::Mat renderTrueTypeMaskWin32(const std::string& textUtf8, const wchar_t* fontName, int fontPx) {
+  const int ss = 2;
+  const int hiFont = std::max(16, fontPx * ss);
+
+  int wlen = MultiByteToWideChar(CP_UTF8, 0, textUtf8.data(), static_cast<int>(textUtf8.size()), nullptr, 0);
+  std::wstring wtext(static_cast<size_t>(wlen), L'\0');
+  MultiByteToWideChar(CP_UTF8, 0, textUtf8.data(), static_cast<int>(textUtf8.size()), wtext.data(), wlen);
+
+  HDC memDc = CreateCompatibleDC(nullptr);
+  if (!memDc) return {};
+
+  HFONT hFont = CreateFontW(
+      -hiFont, 0, 0, 0, FW_BOLD, FALSE, FALSE, FALSE,
+      DEFAULT_CHARSET, OUT_TT_PRECIS, CLIP_DEFAULT_PRECIS,
+      ANTIALIASED_QUALITY, DEFAULT_PITCH | FF_DONTCARE, fontName);
+  HGDIOBJ oldFont = SelectObject(memDc, hFont);
+
+  RECT calcRect{0, 0, 0, 0};
+  DrawTextW(memDc, wtext.c_str(), static_cast<int>(wtext.size()), &calcRect,
+            DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX);
+  const int hiW = std::max(4, static_cast<int>(calcRect.right - calcRect.left) + 8);
+  const int hiH = std::max(4, static_cast<int>(calcRect.bottom - calcRect.top) + 4);
+
+  BITMAPINFO bmi{};
+  bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+  bmi.bmiHeader.biWidth = hiW;
+  bmi.bmiHeader.biHeight = -hiH;  // top-down
+  bmi.bmiHeader.biPlanes = 1;
+  bmi.bmiHeader.biBitCount = 32;
+  bmi.bmiHeader.biCompression = BI_RGB;
+
+  void* bits = nullptr;
+  HBITMAP hBmp = CreateDIBSection(memDc, &bmi, DIB_RGB_COLORS, &bits, nullptr, 0);
+  cv::Mat mask;
+  if (hBmp && bits) {
+    HGDIOBJ oldBmp = SelectObject(memDc, hBmp);
+    std::memset(bits, 0, static_cast<size_t>(hiW) * static_cast<size_t>(hiH) * 4);
+    SetBkMode(memDc, TRANSPARENT);
+    SetTextColor(memDc, RGB(255, 255, 255));
+    RECT drawRect{4, 2, hiW, hiH};
+    DrawTextW(memDc, wtext.c_str(), static_cast<int>(wtext.size()), &drawRect,
+              DT_SINGLELINE | DT_NOPREFIX | DT_LEFT | DT_TOP);
+    GdiFlush();
+
+    cv::Mat hiBgra(hiH, hiW, CV_8UC4, bits);
+    cv::Mat hiGray;
+    cv::extractChannel(hiBgra, hiGray, 1);  // green channel of white text = exact anti-aliased alpha
+    const int outW = std::max(2, (hiW + ss - 1) / ss);
+    const int outH = std::max(2, (hiH + ss - 1) / ss);
+    cv::resize(hiGray, mask, cv::Size(outW, outH), 0, 0, cv::INTER_AREA);
+
+    SelectObject(memDc, oldBmp);
+    DeleteObject(hBmp);
+  }
+  SelectObject(memDc, oldFont);
+  DeleteObject(hFont);
+  DeleteDC(memDc);
+  return mask;
+}
+#endif
+
 void drawTimestampOnBgr(cv::Mat& bgr, const TimestampConfig& ts, double timeSec) {
   if (!ts.enabled || ts.opacity <= 0.01f) return;
 
   const int w = bgr.cols;
   const int h = bgr.rows;
   const int refDim = std::min(w, h);  // Works cleanly on BOTH vertical (9:16) and horizontal (16:9)!
+  const std::string text = formatTimestampText(ts, timeSec);
+  const int fontPx = std::max(10, static_cast<int>(std::round((refDim / 720.0) * 22.0 * std::clamp(ts.scale, 0.35f, 3.0f))));
 
+#ifdef _WIN32
+  const wchar_t* fontName = L"Consolas";
+  if (ts.style == "minimal") fontName = L"Segoe UI";
+  else if (ts.style == "vhs") fontName = L"Courier New";
+
+  cv::Mat textMask = renderTrueTypeMaskWin32(text, fontName, fontPx);
+  if (!textMask.empty()) {
+    const int tw = textMask.cols;
+    const int th = textMask.rows;
+    const int padX = std::max(7, static_cast<int>(std::round(fontPx * 0.55)));
+    const int padY = std::max(5, static_cast<int>(std::round(fontPx * 0.36)));
+    const int recSpace = ts.showRecDot ? static_cast<int>(std::round(fontPx * 1.1)) : 0;
+
+    const int boxW = tw + recSpace + padX * 2;
+    const int boxH = th + padY * 2;
+
+    int bx = static_cast<int>(std::round(ts.x * w));
+    int by = static_cast<int>(std::round(ts.y * h));
+    bx = std::clamp(bx, 2, std::max(2, w - boxW - 2));
+    by = std::clamp(by, 2, std::max(2, h - boxH - 2));
+
+    const cv::Rect roiRect(bx, by, std::min(boxW + 4, w - bx), std::min(boxH + 4, h - by));
+    if (roiRect.width <= 2 || roiRect.height <= 2) return;
+    cv::Mat dstPatch = bgr(roiRect);
+    cv::Mat layer = dstPatch.clone();
+
+    if (ts.bgBox) {
+      const cv::Rect localBg(0, 0, std::min(boxW, roiRect.width), std::min(boxH, roiRect.height));
+      cv::Mat bgPatch = layer(localBg);
+      cv::Mat dark(localBg.size(), CV_8UC3, cv::Scalar(12, 12, 14));
+      const double bgA = std::clamp(static_cast<double>(ts.bgOpacity), 0.1, 0.92);
+      cv::addWeighted(dark, bgA, bgPatch, 1.0 - bgA, 0.0, bgPatch);
+      if (ts.style == "cctv" || ts.style == "bodycam" || ts.style == "minimal") {
+        cv::rectangle(layer, localBg, cv::Scalar(110, 110, 118), 1, cv::LINE_AA);
+      }
+    }
+
+    if (ts.showRecDot) {
+      const bool dotOn = (static_cast<int>(std::floor(timeSec * 2.0)) % 2) == 0;
+      const int rad = std::max(3, static_cast<int>(std::round(fontPx * 0.28)));
+      const cv::Point center(padX + rad, boxH / 2);
+      if (dotOn) {
+        cv::circle(layer, center, rad, cv::Scalar(48, 38, 235), -1, cv::LINE_AA);
+      } else {
+        cv::circle(layer, center, rad, cv::Scalar(40, 35, 110), 1, cv::LINE_AA);
+      }
+    }
+
+    const cv::Scalar fgColor = parseHexBgr(ts.colorHex);
+    const int tx0 = padX + recSpace;
+    const int ty0 = padY;
+    const int shOff = std::max(1, static_cast<int>(std::round(fontPx * 0.08)));
+
+    // 1. Soft authentic drop-shadow for crisp readability
+    cv::Mat shadowMask;
+    cv::GaussianBlur(textMask, shadowMask, cv::Size(3, 3), 0.8);
+    for (int y = 0; y < th; ++y) {
+      const int dy = ty0 + y + shOff;
+      if (dy < 0 || dy >= layer.rows) continue;
+      const uint8_t* mRow = shadowMask.ptr<uint8_t>(y);
+      cv::Vec3b* dRow = layer.ptr<cv::Vec3b>(dy);
+      for (int x = 0; x < tw; ++x) {
+        const int dx = tx0 + x + shOff;
+        if (dx < 0 || dx >= layer.cols) continue;
+        const float a = (mRow[x] / 255.0f) * 0.82f;
+        if (a <= 0.002f) continue;
+        const float inv = 1.0f - a;
+        dRow[dx][0] = static_cast<uint8_t>(dRow[dx][0] * inv);
+        dRow[dx][1] = static_cast<uint8_t>(dRow[dx][1] * inv);
+        dRow[dx][2] = static_cast<uint8_t>(dRow[dx][2] * inv);
+      }
+    }
+
+    // 2. Crisp TrueType anti-aliased foreground text
+    for (int y = 0; y < th; ++y) {
+      const int dy = ty0 + y;
+      if (dy < 0 || dy >= layer.rows) continue;
+      const uint8_t* mRow = textMask.ptr<uint8_t>(y);
+      cv::Vec3b* dRow = layer.ptr<cv::Vec3b>(dy);
+      for (int x = 0; x < tw; ++x) {
+        const int dx = tx0 + x;
+        if (dx < 0 || dx >= layer.cols) continue;
+        const float a = mRow[x] / 255.0f;
+        if (a <= 0.002f) continue;
+        const float inv = 1.0f - a;
+        dRow[dx][0] = static_cast<uint8_t>(std::clamp(std::round(dRow[dx][0] * inv + fgColor[0] * a), 0.0, 255.0));
+        dRow[dx][1] = static_cast<uint8_t>(std::clamp(std::round(dRow[dx][1] * inv + fgColor[1] * a), 0.0, 255.0));
+        dRow[dx][2] = static_cast<uint8_t>(std::clamp(std::round(dRow[dx][2] * inv + fgColor[2] * a), 0.0, 255.0));
+      }
+    }
+
+    const double op = std::clamp(static_cast<double>(ts.opacity), 0.0, 1.0);
+    cv::addWeighted(layer, op, dstPatch, 1.0 - op, 0.0, dstPatch);
+    return;
+  }
+#endif
+
+  // Non-Windows fallback (OpenCV Hershey)
   int fontFace = cv::FONT_HERSHEY_DUPLEX;
   double baseFont = (refDim / 720.0) * 0.72 * std::clamp(ts.scale, 0.35f, 3.0f);
   int thickness = std::max(1, static_cast<int>(std::round(baseFont * 2.1)));
-
-  if (ts.style == "vhs") {
-    fontFace = cv::FONT_HERSHEY_SIMPLEX;
-    baseFont *= 1.05;
-  } else if (ts.style == "minimal") {
-    fontFace = cv::FONT_HERSHEY_SIMPLEX;
-    baseFont *= 0.92;
-    thickness = std::max(1, static_cast<int>(std::round(baseFont * 1.7)));
-  } else if (ts.style == "bodycam" || ts.style == "dashcam") {
-    fontFace = cv::FONT_HERSHEY_SIMPLEX;
-  }
-
-  const std::string text = formatTimestampText(ts, timeSec);
   int baseline = 0;
   const cv::Size textSz = cv::getTextSize(text, fontFace, baseFont, thickness, &baseline);
-
   const int padX = std::max(8, static_cast<int>(std::round(textSz.height * 0.55)));
   const int padY = std::max(6, static_cast<int>(std::round(textSz.height * 0.42)));
-  const int recSpace = ts.showRecDot ? static_cast<int>(std::round(textSz.height * 1.15)) : 0;
-
-  const int boxW = textSz.width + recSpace + padX * 2;
+  const int boxW = textSz.width + padX * 2;
   const int boxH = textSz.height + padY * 2;
-
-  int bx = static_cast<int>(std::round(ts.x * w));
-  int by = static_cast<int>(std::round(ts.y * h));
-  bx = std::clamp(bx, 2, std::max(2, w - boxW - 2));
-  by = std::clamp(by, 2, std::max(2, h - boxH - 2));
-
-  // Fast ROI-only blending (1000x faster than cloning full 4K frame!)
-  const cv::Rect roiRect(bx, by, std::min(boxW + 4, w - bx), std::min(boxH + 4, h - by));
-  if (roiRect.width <= 2 || roiRect.height <= 2) return;
-  cv::Mat dstPatch = bgr(roiRect);
-  cv::Mat layer = dstPatch.clone();
-
-  if (ts.bgBox) {
-    const cv::Rect localBg(0, 0, std::min(boxW, roiRect.width), std::min(boxH, roiRect.height));
-    cv::Mat bgPatch = layer(localBg);
-    cv::Mat dark(localBg.size(), CV_8UC3, cv::Scalar(12, 12, 14));
-    const double bgA = std::clamp(static_cast<double>(ts.bgOpacity), 0.1, 0.92);
-    cv::addWeighted(dark, bgA, bgPatch, 1.0 - bgA, 0.0, bgPatch);
-    if (ts.style == "cctv" || ts.style == "bodycam" || ts.style == "minimal") {
-      cv::rectangle(layer, localBg, cv::Scalar(90, 90, 96), 1, cv::LINE_AA);
-    }
-  }
-
-  if (ts.showRecDot) {
-    const bool dotOn = (static_cast<int>(std::floor(timeSec * 2.0)) % 2) == 0;
-    const int rad = std::max(3, static_cast<int>(std::round(textSz.height * 0.28)));
-    const cv::Point center(padX + rad, boxH / 2);
-    if (dotOn) {
-      cv::circle(layer, center, rad, cv::Scalar(48, 38, 235), -1, cv::LINE_AA);
-    } else {
-      cv::circle(layer, center, rad, cv::Scalar(40, 35, 110), 1, cv::LINE_AA);
-    }
-  }
-
-  const cv::Point textOrg(padX + recSpace, padY + textSz.height);
-  const cv::Scalar fgColor = parseHexBgr(ts.colorHex);
-  const int shOff = std::max(1, thickness / 2 + 1);
-  cv::putText(layer, text, textOrg + cv::Point(shOff, shOff), fontFace, baseFont,
-              cv::Scalar(0, 0, 0), thickness + 1, cv::LINE_AA);
-  cv::putText(layer, text, textOrg, fontFace, baseFont, fgColor, thickness, cv::LINE_AA);
-
-  const double op = std::clamp(static_cast<double>(ts.opacity), 0.0, 1.0);
-  cv::addWeighted(layer, op, dstPatch, 1.0 - op, 0.0, dstPatch);
+  int bx = std::clamp(static_cast<int>(std::round(ts.x * w)), 2, std::max(2, w - boxW - 2));
+  int by = std::clamp(static_cast<int>(std::round(ts.y * h)), 2, std::max(2, h - boxH - 2));
+  cv::putText(bgr, text, cv::Point(bx + padX, by + padY + textSz.height), fontFace, baseFont,
+              parseHexBgr(ts.colorHex), thickness, cv::LINE_AA);
 }
 
 void applyRealismOnBgr(cv::Mat& bgr, const RealismConfig& r, int64_t frameIndex, double timeSec) {

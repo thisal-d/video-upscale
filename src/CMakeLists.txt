@@ -38,6 +38,9 @@ target_link_libraries(videoupscale_lib
     vu_json
     vu_compile_options
 )
+if(WIN32)
+  target_link_libraries(videoupscale_lib PRIVATE gdi32)
+endif()
 
 add_executable(videoupscale cli/main.cpp)
 target_link_libraries(videoupscale PRIVATE videoupscale_lib vu_compile_options)
