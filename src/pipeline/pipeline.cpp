@@ -179,8 +179,11 @@ RunReport runUpscale(const PipelineOptions& opt) {
   dec.open(opt.input, DecoderOptions{opt.cfg.decoderThreads});
   const VideoInfo& inInfo = dec.info();
   report.input = inInfo;
-  report.outWidth = inInfo.width * opt.cfg.scale;
-  report.outHeight = inInfo.height * opt.cfg.scale;
+  const int baseOutW = inInfo.width * opt.cfg.scale;
+  const int baseOutH = inInfo.height * opt.cfg.scale;
+  const cv::Size finalOutSz = computeBorderCropOutputSize(baseOutW, baseOutH, opt.watermark.borderCrop);
+  report.outWidth = finalOutSz.width;
+  report.outHeight = finalOutSz.height;
   if (opt.cfg.encoder.pixFmt == "yuv420p" && (report.outWidth % 2 != 0 || report.outHeight % 2 != 0)) {
     fail(ErrorCode::InvalidArgument,
          std::format("yuv420p requires even output dimensions, but {}x{} at {}x scale produces {}x{} "
@@ -231,14 +234,37 @@ RunReport runUpscale(const PipelineOptions& opt) {
   es.rotationDeg = inInfo.rotationDeg;
   es.copyAudio = opt.cfg.encoder.copyAudio;
   es.copySubtitles = opt.cfg.encoder.copySubtitles;
-  es.comment = "Processed by VideoUpscale (" + report.processor + ")";
+  es.comment = opt.watermark.borderCrop.cleanMetadata ? "" : ("Processed by VideoUpscale (" + report.processor + ")");
   enc.open(opt.output, es, dec.formatContext(), inInfo.videoStreamIndex);
 
-  const std::size_t qCap = static_cast<std::size_t>(opt.cfg.queueDepth);
-  const std::size_t poolKeep = qCap * 2 + static_cast<std::size_t>(proc->lookahead()) + 4;
+  // Auto-tune queue depth & tile size from user RAM budget (default 8 GB) for max throughput!
+  const int ramGb = std::clamp(opt.ramBudgetGb, 1, 64);
+  const std::size_t frameBytes =
+      std::max<std::size_t>(1, static_cast<std::size_t>(report.outWidth) * static_cast<std::size_t>(report.outHeight) * 6);
+  const std::size_t ramBytes = static_cast<std::size_t>(ramGb) * 1024ULL * 1024ULL * 1024ULL;
+  const std::size_t maxFramesByRam = std::clamp<std::size_t>(ramBytes / (frameBytes * 4), 4, 48);
+  const std::size_t qCap = std::max<std::size_t>(static_cast<std::size_t>(opt.cfg.queueDepth), maxFramesByRam);
+  const int hwThreads = std::max(1, report.backend.threads);
+  const int batch1x = (opt.cfg.scale == 1)
+                          ? std::clamp(std::min<int>(hwThreads, static_cast<int>(maxFramesByRam / 2)), 1, 16)
+                          : 1;
+
+  const std::size_t poolKeep = qCap * 2 + static_cast<std::size_t>(proc->lookahead()) + static_cast<std::size_t>(batch1x) + 4;
   FramePool inPool(inInfo.width, inInfo.height, poolKeep);
-  FramePool outPool(report.outWidth, report.outHeight, qCap + 4);
+  FramePool outPool(baseOutW, baseOutH, qCap + static_cast<std::size_t>(batch1x) + 4);
   proc->begin(inInfo, outPool);
+
+  std::unique_ptr<WatermarkEngine> wmEngine;
+  if (!opt.watermark.empty()) {
+    wmEngine = std::make_unique<WatermarkEngine>(opt.watermark);
+    const double fps = inInfo.avgFrameRate.valid() ? inInfo.avgFrameRate.toDouble() : 30.0;
+    const double dur = (inInfo.durationSec > 0.05)
+                           ? inInfo.durationSec
+                           : (inInfo.frameCountEstimate > 0 ? inInfo.frameCountEstimate / fps : 10.0);
+    wmEngine->prepare(inInfo.width, inInfo.height, report.outWidth, report.outHeight, fps, dur);
+  }
+  const double tbSec = inInfo.timeBase.valid() ? inInfo.timeBase.toDouble() : (1.0 / 30.0);
+  const double fpsEst = inInfo.avgFrameRate.valid() ? inInfo.avgFrameRate.toDouble() : 30.0;
 
   BoundedQueue<FramePtr> decQ(qCap);
   BoundedQueue<FramePtr> encQ(qCap);
@@ -288,18 +314,68 @@ RunReport runUpscale(const PipelineOptions& opt) {
   std::jthread procThread([&] {
     try {
       auto emit = [&](FramePtr out) {
-        if (!abortFlag.load(std::memory_order_relaxed)) encQ.push(std::move(out));
+        if (abortFlag.load(std::memory_order_relaxed)) return;
+        if (wmEngine && (opt.watermark.hasOverlays() || opt.watermark.hasTimestamp() || opt.watermark.hasRealism() || opt.watermark.hasBorderCrop() || opt.watermark.hasColorGrade())) {
+          const double tSec = (out->pts > 0 && inInfo.timeBase.valid())
+                                  ? static_cast<double>(out->pts - inInfo.startPts) * tbSec
+                                  : static_cast<double>(out->index) / fpsEst;
+          wmEngine->applyOverlaysFrame(*out, out->index, std::max(0.0, tSec));
+        }
+        encQ.push(std::move(out));
       };
-      while (auto item = decQ.pop()) {
-        if (abortFlag.load(std::memory_order_relaxed)) break;
-        Stopwatch s;
-        proc->push(*item, emit);
-        tProc.add(s.seconds());
-      }
-      if (!abortFlag.load(std::memory_order_relaxed)) {
-        Stopwatch s;
-        proc->flush(emit);
-        tProc.add(s.seconds());
+
+      // High-throughput multi-core parallel batch path for 1x Watermark / Realism / Timestamp / 3D Overlay!
+      if (opt.cfg.scale == 1 && batch1x > 1 && wmEngine) {
+        std::vector<FramePtr> batch;
+        batch.reserve(static_cast<std::size_t>(batch1x));
+        while (!abortFlag.load(std::memory_order_relaxed)) {
+          batch.clear();
+          while (static_cast<int>(batch.size()) < batch1x) {
+            auto item = decQ.pop();
+            if (!item) break;
+            batch.push_back(std::move(*item));
+          }
+          if (batch.empty()) break;
+
+          Stopwatch s;
+          const int nBatch = static_cast<int>(batch.size());
+#pragma omp parallel for schedule(dynamic, 1)
+          for (int bi = 0; bi < nBatch; ++bi) {
+            auto& f = *batch[static_cast<std::size_t>(bi)];
+            cv::Mat bgr = videoFrameToBgr(f);
+            if (opt.watermark.hasRemovals()) {
+              wmEngine->applyRemovalsBgr(bgr);
+            }
+            if (opt.watermark.hasOverlays() || opt.watermark.hasTimestamp() || opt.watermark.hasRealism() || opt.watermark.hasBorderCrop() || opt.watermark.hasColorGrade()) {
+              const double tSec = (f.pts > 0 && inInfo.timeBase.valid())
+                                      ? static_cast<double>(f.pts - inInfo.startPts) * tbSec
+                                      : static_cast<double>(f.index) / fpsEst;
+              wmEngine->applyOverlaysBgr(bgr, f.index, std::max(0.0, tSec));
+            }
+            bgrToVideoFrame(bgr, f);
+          }
+          tProc.add(s.seconds());
+
+          for (auto& fp : batch) {
+            if (abortFlag.load(std::memory_order_relaxed)) break;
+            encQ.push(std::move(fp));
+          }
+        }
+      } else {
+        while (auto item = decQ.pop()) {
+          if (abortFlag.load(std::memory_order_relaxed)) break;
+          Stopwatch s;
+          if (wmEngine && opt.watermark.hasRemovals()) {
+            wmEngine->applyRemovalsFrame(**item);
+          }
+          proc->push(*item, emit);
+          tProc.add(s.seconds());
+        }
+        if (!abortFlag.load(std::memory_order_relaxed)) {
+          Stopwatch s;
+          proc->flush(emit);
+          tProc.add(s.seconds());
+        }
       }
       encQ.close();
     } catch (...) {

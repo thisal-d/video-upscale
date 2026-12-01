@@ -8,6 +8,7 @@
 #include "core/config.hpp"
 #include "core/frame.hpp"
 #include "io/encoder.hpp"
+#include "watermark/watermark.hpp"
 
 namespace vu {
 
@@ -15,7 +16,9 @@ struct PipelineOptions {
   std::string input;
   std::string output;
   ProcessingConfig cfg;
+  WatermarkConfig watermark;
   int64_t maxFrames = 0;     // 0 = all frames
+  int ramBudgetGb = 8;       // RAM budget in GB (2..32) for deep queues & parallel frame batching
   bool progress = true;
   bool validateOutput = true;
   bool overwrite = false;

@@ -331,10 +331,42 @@ class MultiFrameProcessor final : public FrameProcessor {
   cv::Mat sharpenedY_, uf_, vf_, outUf_, outVf_;
 };
 
+class PassThroughProcessor final : public FrameProcessor {
+ public:
+  void begin(const VideoInfo& in, FramePool& outPool) override {
+    in_ = in;
+    outPool_ = &outPool;
+  }
+  void push(ConstFramePtr f, const Emit& emit) override {
+    FramePtr out = outPool_->acquire();
+    out->pts = f->pts;
+    out->duration = f->duration;
+    out->index = f->index;
+    out->segment = f->segment;
+    out->sceneCut = f->sceneCut;
+    f->y.copyTo(out->y);
+    f->u.copyTo(out->u);
+    f->v.copyTo(out->v);
+    ++frames_;
+    emit(std::move(out));
+  }
+  void flush(const Emit&) override {}
+  std::string describe() const override { return "passthrough(1x)"; }
+  nlohmann::json statistics() const override { return {{"frames", frames_}}; }
+
+ private:
+  VideoInfo in_;
+  FramePool* outPool_ = nullptr;
+  int64_t frames_ = 0;
+};
+
 }  // namespace
 
 std::unique_ptr<FrameProcessor> createProcessor(const ProcessingConfig& cfg) {
   cfg.validate();
+  if (cfg.scale == 1) {
+    return std::make_unique<PassThroughProcessor>();
+  }
   switch (cfg.upscaler) {
     case Upscaler::Nearest:
     case Upscaler::Bilinear:

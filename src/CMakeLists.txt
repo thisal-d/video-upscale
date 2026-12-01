@@ -16,6 +16,7 @@ set(VU_LIB_SOURCES
   reconstruct/mfsr.cpp
   quality/metrics.cpp
   quality/benchmark_runner.cpp
+  watermark/watermark.cpp
   pipeline/processor.cpp
   pipeline/pipeline.cpp
 )

@@ -110,7 +110,7 @@ void ProcessingConfig::applyPreset(const std::string& preset) {
 
 void ProcessingConfig::validate() const {
   auto bad = [](const std::string& m) { fail(ErrorCode::InvalidArgument, m); };
-  if (scale != 2 && scale != 3 && scale != 4 && scale != 8) bad("scale must be 2, 3, 4 or 8");
+  if (scale != 1 && scale != 2 && scale != 3 && scale != 4 && scale != 8) bad("scale must be 1, 2, 3, 4 or 8");
   if (threads < 0) bad("threads must be >= 0");
   if (tileSize < 32 || tileSize > 4096) bad("tile_size must be in [32, 4096]");
   if (queueDepth < 1 || queueDepth > 64) bad("queue_depth must be in [1, 64]");

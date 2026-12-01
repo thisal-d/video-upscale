@@ -1,5 +1,5 @@
 #define MyAppName "VideoUpscale Studio"
-#define MyAppVersion "0.1.1"
+#define MyAppVersion "0.3.0"
 #define MyAppPublisher "VideoUpscale"
 #define MyAppExeName "VideoUpscaleUI.exe"
 
@@ -15,7 +15,7 @@ PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
 OutputDir=..\build\installer
 OutputBaseFilename=VideoUpscale-{#MyAppVersion}-Setup
-Compression=lzma2
+Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
 DisableProgramGroupPage=yes

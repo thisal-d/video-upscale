@@ -1,0 +1,672 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VideoUpscale Studio</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Bar -->
+    <header class="topbar">
+      <div class="brand">
+        <img src="/logo.png" alt="VideoUpscale Studio" class="brand-logo-img" />
+        <div>
+          <div class="brand-title">VideoUpscale Studio <span class="badge-ver">v0.3.0</span></div>
+          <div class="brand-sub">AI Watermark Remover · 3D Brand Watermark · Super-Resolution Engine</div>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <div class="out-dir-box" title="Save or load your full studio workflow preset">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></svg>
+          <select id="selWorkflowPreset" style="border:none;padding:2px 4px;background:transparent;max-width:130px;">
+            <option value="">Presets...</option>
+          </select>
+          <button class="btn btn-ghost btn-sm" id="btnSavePreset" title="Save current settings as a reusable preset">Save</button>
+        </div>
+        <div class="out-dir-box">
+          <svg class="ico" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+          <input id="outputDirInput" type="text" readonly title="Output folder" />
+          <button class="btn btn-ghost btn-sm" id="btnPickOutDir">Browse</button>
+          <button class="btn btn-ghost btn-sm" id="btnOpenOutDir">Open</button>
+        </div>
+        <button class="btn btn-primary" id="btnAddVideosTop">
+          <svg class="ico" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          Add Videos
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Workspace -->
+    <main class="workspace">
+      <!-- Left Inspector Panel -->
+      <aside class="sidebar">
+        <!-- Input Queue -->
+        <section class="panel-card queue-card">
+          <div class="card-head">
+            <span>Input Videos (<span id="videoCount">0</span>)</span>
+            <div class="head-actions">
+              <button class="btn-link" id="btnAddVideos">+ Add</button>
+              <button class="btn-link danger" id="btnClearVideos">Clear</button>
+            </div>
+          </div>
+          <div id="videoList" class="video-list">
+            <div class="empty-hint" id="emptyVideoHint">
+              Click <b>+ Add Videos</b> to load MP4 / MKV / MOV / WebM files
+            </div>
+          </div>
+        </section>
+
+        <!-- Mode Tabs -->
+        <nav class="tabs tabs-5">
+          <button class="tab active" data-tab="remove">Remove</button>
+          <button class="tab" data-tab="overlay">Brand</button>
+          <button class="tab" data-tab="timestamp">Time</button>
+          <button class="tab" data-tab="realism">Realism</button>
+          <button class="tab" data-tab="upscale">Upscale</button>
+        </nav>
+
+        <!-- Tab Contents -->
+        <div class="tab-scroll">
+          <!-- TAB 1: WATERMARK REMOVER -->
+          <section class="tab-pane active" id="tab-remove">
+            <div class="panel-card">
+              <label class="toggle-row">
+                <input type="checkbox" id="chkWmOnly" />
+                <div>
+                  <div class="toggle-title">Watermark Only Mode (1×)</div>
+                  <div class="toggle-sub">No upscaling or quality change — fast clean export</div>
+                </div>
+              </label>
+              <label class="toggle-row" id="rowSaveClean" style="margin-top:8px;">
+                <input type="checkbox" id="chkSaveClean" />
+                <div>
+                  <div class="toggle-title">Also save 1× cleaned copy</div>
+                  <div class="toggle-sub">Export clean 1× video alongside upscaled output</div>
+                </div>
+              </label>
+            </div>
+
+            <div class="panel-card">
+              <div class="card-head" style="margin-bottom:6px;">
+                <span>Auto Border &amp; Black-Bar Remover</span>
+                <span class="pill-info">FB Reels Safe</span>
+              </div>
+              <label class="toggle-row">
+                <input type="checkbox" id="chkBorderCrop" />
+                <div>
+                  <div class="toggle-title">Auto-Crop Borders &amp; Zoom to Fill</div>
+                  <div class="toggle-sub">Strips black/white bars &amp; dead edges so Facebook never flags borders</div>
+                </div>
+              </label>
+              <div id="borderCropFields" style="display:none;margin-top:10px;">
+                <label class="toggle-row" style="margin-bottom:8px;">
+                  <input type="checkbox" id="chkAutoTrimBars" checked />
+                  <div>
+                    <div class="toggle-title" style="font-size:12px;">Auto-Detect &amp; Strip Black / White Bars</div>
+                  </div>
+                </label>
+                <div class="ctrl-col" style="margin-bottom:8px;">
+                  <label>Target Aspect Frame (Full-Bleed)</label>
+                  <select id="selTargetAspect">
+                    <option value="original">Keep Original (Trim Bars Only)</option>
+                    <option value="9:16" selected>9:16 Full-Bleed (FB Reels / Shorts / TikTok)</option>
+                    <option value="4:5">4:5 Full-Bleed (FB / IG Feed)</option>
+                    <option value="16:9">16:9 Full-Bleed (YouTube Landscape)</option>
+                    <option value="1:1">1:1 Square Full-Bleed</option>
+                  </select>
+                </div>
+                <div class="ctrl-row" style="margin-bottom:8px;">
+                  <label>Edge Safety Zoom <span id="valBorderZoom">3%</span></label>
+                  <input type="range" id="rngBorderZoom" min="0" max="15" value="3" />
+                </div>
+                <div class="check-stack">
+                  <label><input type="checkbox" id="chkFlipH" /> Horizontal Mirror Flip</label>
+                  <label><input type="checkbox" id="chkCleanMeta" checked /> Strip Tool Metadata (Clean Social Export)</label>
+                </div>
+              </div>
+            </div>
+
+            <div class="panel-card">
+              <div class="card-head">
+                <span>AI Site Watermark Presets</span>
+                <span class="pill-info">Click to Add</span>
+              </div>
+              <div class="preset-grid" id="presetGrid"></div>
+            </div>
+
+            <div class="panel-card">
+              <div class="card-head">
+                <span>Active Removal Regions (<span id="removalCount">0</span>)</span>
+                <button class="btn-link danger" id="btnClearRemovals">Clear All</button>
+              </div>
+              <div id="removalList" class="item-list"></div>
+              <div class="hint-text">Tip: Drag & resize red boxes directly on the video preview.</div>
+            </div>
+          </section>
+
+          <!-- TAB 2: ADD CUSTOM BRAND WATERMARK (2D / 3D / MOTION) -->
+          <section class="tab-pane" id="tab-overlay">
+            <div class="panel-card">
+              <div class="dropzone" id="logoDropzone">
+                <div class="drop-icon">
+                  <svg class="ico-lg" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+                </div>
+                <div class="drop-title">Drop Logo / Watermark Image Here</div>
+                <div class="drop-sub">PNG, JPG, SVG, ICO, WebP, Transparent — or Click to Browse</div>
+                <input type="file" id="logoFileInput" accept="image/*,.svg,.ico" hidden />
+              </div>
+              <div id="overlayList" class="item-list" style="margin-top:10px;"></div>
+            </div>
+
+            <div class="panel-card" id="overlayControls" style="display:none;">
+              <div class="card-head">
+                <span>Customize Selected Watermark</span>
+                <button class="btn-link" id="btnResetOverlay">Reset</button>
+              </div>
+
+              <div class="ctrl-row">
+                <label>Opacity <span id="valOpacity">85%</span></label>
+                <input type="range" id="ovOpacity" min="5" max="100" value="85" />
+              </div>
+
+              <div class="ctrl-row">
+                <label>Size (Width) <span id="valOvWidth">20%</span></label>
+                <input type="range" id="ovWidth" min="3" max="80" value="20" />
+              </div>
+
+              <div class="ctrl-grid-2">
+                <div class="ctrl-col">
+                  <label>Remove Background</label>
+                  <select id="ovRemoveBg">
+                    <option value="none">None (Keep Alpha)</option>
+                    <option value="auto">Auto Detect BG</option>
+                    <option value="white">Remove White BG</option>
+                    <option value="black">Remove Black BG</option>
+                  </select>
+                </div>
+                <div class="ctrl-col">
+                  <label>Blend Mode</label>
+                  <select id="ovBlendMode">
+                    <option value="normal">Normal</option>
+                    <option value="screen">Screen (Light Etch)</option>
+                    <option value="multiply">Multiply (Surface Ink)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="ctrl-row" id="rowBgTol" style="display:none;">
+                <label>BG Tolerance <span id="valBgTol">35</span></label>
+                <input type="range" id="ovBgTol" min="5" max="120" value="35" />
+              </div>
+
+              <div class="divider"></div>
+              <div class="sub-head">Placement &amp; 3D Surface Look</div>
+              <div class="segmented" id="ovModeGroup">
+                <button class="seg-btn active" data-mode="2d">2D Flat</button>
+                <button class="seg-btn" data-mode="3d_tilt">3D Surface Tilt</button>
+                <button class="seg-btn" data-mode="3d_quad">3D 4-Corner Pin</button>
+              </div>
+
+              <!-- 2D Rotation -->
+              <div id="grp2d">
+                <div class="ctrl-row">
+                  <label>Rotation <span id="valOvRot">0°</span></label>
+                  <input type="range" id="ovRotation" min="-180" max="180" value="0" />
+                </div>
+              </div>
+
+              <!-- 3D Tilt Controls -->
+              <div id="grp3dTilt" style="display:none;">
+                <div class="quick-pills">
+                  <button class="pill-btn" data-tilt="table">Flat on Table</button>
+                  <button class="pill-btn" data-tilt="wall_l">Left Wall</button>
+                  <button class="pill-btn" data-tilt="wall_r">Right Wall</button>
+                  <button class="pill-btn" data-tilt="reset">Reset 3D</button>
+                </div>
+                <div class="ctrl-row">
+                  <label>3D Pitch (Table Tilt X) <span id="valRotX">0°</span></label>
+                  <input type="range" id="ovRotX" min="-72" max="72" value="0" />
+                </div>
+                <div class="ctrl-row">
+                  <label>3D Yaw (Wall Angle Y) <span id="valRotY">0°</span></label>
+                  <input type="range" id="ovRotY" min="-72" max="72" value="0" />
+                </div>
+                <div class="ctrl-row">
+                  <label>3D Roll (Spin Z) <span id="valRotZ">0°</span></label>
+                  <input type="range" id="ovRotZ" min="-180" max="180" value="0" />
+                </div>
+                <div class="ctrl-row">
+                  <label>Perspective Depth <span id="valPersp">1.2×</span></label>
+                  <input type="range" id="ovPersp" min="30" max="300" value="120" />
+                </div>
+              </div>
+
+              <!-- 3D Quad Hint -->
+              <div id="grp3dQuad" style="display:none;">
+                <div class="hint-box">
+                  Drag the <b>4 corner pins</b> (TL, TR, BR, BL) directly onto any table, wall, or angled surface in the video!
+                </div>
+              </div>
+
+              <div class="divider"></div>
+              <div class="sub-head">Movement / Animation</div>
+              <div class="ctrl-grid-2">
+                <div class="ctrl-col">
+                  <label>Motion Style</label>
+                  <select id="ovMotion">
+                    <option value="static">Static (Fixed)</option>
+                    <option value="float">Gentle Float</option>
+                    <option value="bounce">DVD Bounce</option>
+                    <option value="drift">Linear Drift</option>
+                    <option value="corner_cycle">Corner Cycle</option>
+                  </select>
+                </div>
+                <div class="ctrl-col">
+                  <label>Speed <span id="valMotionSpd">1.0×</span></label>
+                  <input type="range" id="ovMotionSpeed" min="10" max="300" value="100" />
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- TAB 3: LIVE RUNNING TIMESTAMP -->
+          <section class="tab-pane" id="tab-timestamp">
+            <div class="panel-card">
+              <label class="toggle-row">
+                <input type="checkbox" id="chkTsEnabled" />
+                <div>
+                  <div class="toggle-title">Enable Live Running Timestamp</div>
+                  <div class="toggle-sub">Set any date &amp; time — clock ticks live as video plays (9:16 &amp; 16:9)</div>
+                </div>
+              </label>
+            </div>
+
+            <div class="panel-card">
+              <div class="card-head">
+                <span>One-Click Style Templates</span>
+                <span class="pill-info">Auto-Styled</span>
+              </div>
+              <div class="ts-template-grid" id="tsTemplateGrid"></div>
+            </div>
+
+            <div class="panel-card">
+              <div class="card-head">
+                <span>Fake Date &amp; Start Time</span>
+                <button class="btn-link" id="btnTsNow">Use Now</button>
+              </div>
+              <div class="ctrl-grid-2">
+                <div class="ctrl-col">
+                  <label>Start Date</label>
+                  <input type="date" id="tsDate" class="dark-input" />
+                </div>
+                <div class="ctrl-col">
+                  <label>Start Time (HH:MM:SS)</label>
+                  <input type="time" id="tsTime" step="1" class="dark-input" />
+                </div>
+              </div>
+              <div class="ctrl-grid-2" style="margin-top:8px;">
+                <div class="ctrl-col">
+                  <label>Date / Time Format</label>
+                  <select id="tsFormat">
+                    <option value="iso">2026-12-01 08:14:22</option>
+                    <option value="dmy12">01/12/2026 08:14:22 AM</option>
+                    <option value="vhs">DEC 01 2026 08:14:22 AM</option>
+                    <option value="time_ms">2026-12-01 08:14:22.45</option>
+                  </select>
+                </div>
+                <div class="ctrl-col">
+                  <label>Prefix / Camera Label</label>
+                  <input type="text" id="tsPrefix" class="dark-input" placeholder="e.g. CAM 01" value="CAM 01" />
+                </div>
+              </div>
+            </div>
+
+            <div class="panel-card">
+              <div class="card-head">
+                <span>Position &amp; Appearance</span>
+                <span class="pill-info">Drag on Video</span>
+              </div>
+              <div class="quick-pills">
+                <button class="pill-btn" data-ts-pos="tl">Top-Left</button>
+                <button class="pill-btn" data-ts-pos="tr">Top-Right</button>
+                <button class="pill-btn" data-ts-pos="bl">Bottom-Left</button>
+                <button class="pill-btn" data-ts-pos="br">Bottom-Right</button>
+              </div>
+              <div class="ctrl-row">
+                <label>Font Size <span id="valTsScale">1.0×</span></label>
+                <input type="range" id="tsScale" min="45" max="220" value="100" />
+              </div>
+              <div class="ctrl-row">
+                <label>Opacity <span id="valTsOpacity">92%</span></label>
+                <input type="range" id="tsOpacity" min="15" max="100" value="92" />
+              </div>
+              <div class="ctrl-grid-2" style="align-items:center;">
+                <div class="ctrl-col">
+                  <label>Text Color</label>
+                  <input type="color" id="tsColor" value="#ffffff" class="color-input" />
+                </div>
+                <div class="check-stack" style="margin-top:12px;">
+                  <label><input type="checkbox" id="chkTsRecDot" checked /> Blinking REC Dot</label>
+                  <label><input type="checkbox" id="chkTsBgBox" checked /> Dark Backdrop</label>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <!-- TAB 4: PHONE POV REALISM FX -->
+          <section class="tab-pane" id="tab-realism">
+            <div class="panel-card">
+              <label class="toggle-row">
+                <input type="checkbox" id="chkRealEnabled" />
+                <div>
+                  <div class="toggle-title">Enable Phone / Handheld POV Realism</div>
+                  <div class="toggle-sub">Make AI videos look genuinely shot on a real phone — live 60fps preview!</div>
+                </div>
+              </label>
+            </div>
+
+            <div class="panel-card">
+              <div class="card-head">
+                <span>One-Click POV Camera Templates</span>
+                <span class="pill-info">Live Preview</span>
+              </div>
+              <div class="ts-template-grid" id="realTemplateGrid"></div>
+            </div>
+
+            <div class="panel-card">
+              <div class="card-head">
+                <span>Fine-Tune Camera Physics</span>
+                <button class="btn-link" id="btnRealReset">Reset</button>
+              </div>
+              <div class="ctrl-row">
+                <label>Handheld Camera Shake <span id="valRealShake">35%</span></label>
+                <input type="range" id="realShake" min="0" max="100" value="35" />
+              </div>
+              <div class="ctrl-row">
+                <label>Shake Speed / Energy <span id="valRealFreq">1.0×</span></label>
+                <input type="range" id="realFreq" min="40" max="240" value="100" />
+              </div>
+              <div class="ctrl-row">
+                <label>Phone Sensor Grain (ISO) <span id="valRealGrain">22%</span></label>
+                <input type="range" id="realGrain" min="0" max="100" value="22" />
+              </div>
+              <div class="ctrl-row">
+                <label>Lens Vignette <span id="valRealVig">25%</span></label>
+                <input type="range" id="realVig" min="0" max="100" value="25" />
+              </div>
+              <div class="ctrl-row">
+                <label>Optical Chromatic Aberration <span id="valRealCa">15%</span></label>
+                <input type="range" id="realCa" min="0" max="100" value="15" />
+              </div>
+              <div class="ctrl-row">
+                <label>Auto-Exposure Breathing <span id="valRealAe">15%</span></label>
+                <input type="range" id="realAe" min="0" max="100" value="15" />
+              </div>
+              <div class="ctrl-row" style="margin-bottom:0;">
+                <label>White Balance (Cool ↔ Warm) <span id="valRealWarm">0</span></label>
+                <input type="range" id="realWarm" min="-50" max="50" value="0" />
+              </div>
+            </div>
+
+            <div class="panel-card">
+              <div class="card-head">
+                <span>Pro Color Grading &amp; Looks</span>
+                <button class="btn-link" id="btnCgReset">Reset</button>
+              </div>
+              <label class="toggle-row" style="margin-bottom:8px;">
+                <input type="checkbox" id="chkCgEnabled" />
+                <div>
+                  <div class="toggle-title">Enable Color Grading</div>
+                  <div class="toggle-sub">Real-time 60fps look preview + fused OpenMP export</div>
+                </div>
+              </label>
+              <div class="ts-template-grid" id="cgTemplateGrid" style="margin-bottom:8px;"></div>
+              <div class="ctrl-row">
+                <label>Exposure / Brightness <span id="valCgBright">0</span></label>
+                <input type="range" id="cgBright" min="-30" max="30" value="0" />
+              </div>
+              <div class="ctrl-row">
+                <label>Contrast <span id="valCgContrast">1.00×</span></label>
+                <input type="range" id="cgContrast" min="60" max="150" value="100" />
+              </div>
+              <div class="ctrl-row">
+                <label>Saturation <span id="valCgSat">1.00×</span></label>
+                <input type="range" id="cgSat" min="0" max="180" value="100" />
+              </div>
+              <div class="ctrl-row" style="margin-bottom:0;">
+                <label>Shadows Lift <span id="valCgShadows">0</span></label>
+                <input type="range" id="cgShadows" min="-30" max="30" value="0" />
+              </div>
+            </div>
+          </section>
+
+          <!-- TAB 5: UPSCALE & ENHANCE -->
+          <section class="tab-pane" id="tab-upscale">
+            <div id="upscaleDisabledNote" class="hint-box warn" style="display:none;">
+              Watermark-Only Mode is active. Turn it off in <b>Remove WM</b> tab to enable upscaling.
+            </div>
+            <div id="upscaleFields">
+              <div class="panel-card">
+                <div class="card-head"><span>Output Scale(s)</span></div>
+                <div class="chip-group" id="scaleChips">
+                  <label class="chip"><input type="checkbox" value="2" checked /><span>2×</span></label>
+                  <label class="chip"><input type="checkbox" value="3" /><span>3×</span></label>
+                  <label class="chip"><input type="checkbox" value="4" /><span>4×</span></label>
+                  <label class="chip"><input type="checkbox" value="8" /><span>8×</span></label>
+                </div>
+                <div class="check-stack">
+                  <label><input type="checkbox" id="chkProgressive" /> Progressive 2× stages (for 4× / 8×)</label>
+                  <label><input type="checkbox" id="chkPreview24" /> Quick Test Mode (first 24 frames only)</label>
+                </div>
+              </div>
+
+              <div class="panel-card">
+                <div class="card-head"><span>Upscaling Algorithm(s)</span></div>
+                <div class="algo-list" id="algoList"></div>
+              </div>
+
+              <div class="panel-card">
+                <div class="card-head"><span>Enhancement &amp; Encoding</span></div>
+                <div class="ctrl-grid-2">
+                  <div class="ctrl-col">
+                    <label>Quality Profile</label>
+                    <select id="selPreset">
+                      <option value="quality" selected>Quality</option>
+                      <option value="balanced">Balanced</option>
+                      <option value="fast">Fast</option>
+                    </select>
+                  </div>
+                  <div class="ctrl-col">
+                    <label>Video Codec</label>
+                    <select id="selCodec">
+                      <option value="libx264" selected>H.264 (libx264)</option>
+                      <option value="libx265">H.265 (libx265)</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="ctrl-grid-2" style="margin-top:8px;">
+                  <div class="ctrl-col">
+                    <label>Denoise</label>
+                    <select id="selDenoise">
+                      <option value="auto" selected>Auto</option>
+                      <option value="on">On</option>
+                      <option value="off">Off</option>
+                    </select>
+                  </div>
+                  <div class="ctrl-col">
+                    <label>Deblock</label>
+                    <select id="selDeblock">
+                      <option value="auto" selected>Auto</option>
+                      <option value="on">On</option>
+                      <option value="off">Off</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="ctrl-row" style="margin-top:8px;">
+                  <label>Adaptive Sharpen <span id="valSharpen">0.20</span></label>
+                  <input type="range" id="rngSharpen" min="0" max="100" value="20" />
+                </div>
+                <div class="ctrl-row">
+                  <label>CRF Quality (lower = better) <span id="valCrf">16</span></label>
+                  <input type="range" id="rngCrf" min="10" max="32" value="16" />
+                </div>
+                <div class="ctrl-grid-2">
+                  <div class="ctrl-col">
+                    <label>Encoder Speed</label>
+                    <select id="selEncPreset">
+                      <option value="ultrafast">Ultrafast (Max Speed)</option>
+                      <option value="veryfast" selected>Veryfast (Super Fast)</option>
+                      <option value="fast">Fast</option>
+                      <option value="medium">Medium</option>
+                      <option value="slow">Slow (Archival)</option>
+                    </select>
+                  </div>
+                  <div class="ctrl-col">
+                    <label>Compute Backend</label>
+                    <select id="selBackend">
+                      <option value="openmp" selected>OpenMP (All Cores)</option>
+                      <option value="auto">Auto</option>
+                      <option value="cpu">Single-Core CPU</option>
+                    </select>
+                  </div>
+                </div>
+                <div class="check-stack" style="margin-top:8px;">
+                  <label><input type="checkbox" id="chkHalo" checked /> Halo Suppression</label>
+                  <label><input type="checkbox" id="chkCopyAudio" checked /> Preserve Original Audio</label>
+                  <label><input type="checkbox" id="chkOverwrite" checked /> Overwrite Existing Output</label>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </aside>
+
+      <!-- Center Studio Preview Stage -->
+      <section class="stage">
+        <div class="stage-toolbar">
+          <div class="segmented" id="viewModeGroup">
+            <button class="seg-btn active" data-view="live">Live Edit &amp; Motion</button>
+            <button class="seg-btn" data-view="compare">Before / After Preview</button>
+          </div>
+
+          <div class="stage-right-tools">
+            <div class="zoom-group" id="zoomGroup" style="display:none;">
+              <button class="btn btn-ghost btn-sm active" data-zoom="1">1×</button>
+              <button class="btn btn-ghost btn-sm" data-zoom="2">2×</button>
+              <button class="btn btn-ghost btn-sm" data-zoom="4">4×</button>
+            </div>
+            <button class="btn btn-accent btn-sm" id="btnRenderPreview">
+              <svg class="ico" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+              Render Preview Frame
+            </button>
+            <span class="meta-pill" id="previewMeta">No video loaded</span>
+          </div>
+        </div>
+
+        <!-- Viewport Container -->
+        <div class="viewport-wrap" id="viewportWrap">
+          <!-- Empty state -->
+          <div class="stage-empty" id="stageEmpty">
+            <div class="empty-art">
+              <svg class="ico-xl" viewBox="0 0 24 24"><rect x="2" y="2" width="20" height="20" rx="2.18" ry="2.18"/><line x1="7" y1="2" x2="7" y2="22"/><line x1="17" y1="2" x2="17" y2="22"/><line x1="2" y1="12" x2="22" y2="12"/><line x1="2" y1="7" x2="7" y2="7"/><line x1="2" y1="17" x2="7" y2="17"/><line x1="17" y1="17" x2="22" y2="17"/><line x1="17" y1="7" x2="22" y2="7"/></svg>
+            </div>
+            <h2>Load a Video to Begin</h2>
+            <p>Remove Kling AI &amp; 12+ AI watermarks, trim borders for Reels, add 3D logos, live timestamps, POV realism, and upscale up to 8×.</p>
+            <button class="btn btn-primary btn-lg" id="btnAddVideosCenter">
+              <svg class="ico" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              Choose Video File(s)
+            </button>
+          </div>
+
+          <!-- LIVE VIDEO + INTERACTIVE CANVAS -->
+          <div class="live-stage" id="liveStage" style="display:none;">
+            <video id="videoPlayer" playsinline muted></video>
+            <canvas id="overlayCanvas"></canvas>
+          </div>
+
+          <!-- BEFORE / AFTER SPLIT COMPARISON -->
+          <div class="compare-stage" id="compareStage" style="display:none;">
+            <div class="compare-inner" id="compareInner">
+              <img id="imgAfter" alt="After Preview" />
+              <div class="compare-before-clip" id="beforeClip">
+                <img id="imgBefore" alt="Before Preview" />
+              </div>
+              <div class="split-line" id="splitLine">
+                <div class="split-handle">
+                  <svg class="ico" viewBox="0 0 24 24"><polyline points="15 18 9 12 15 6"/><polyline points="9 18 3 12 9 6" style="display:none"/></svg>
+                </div>
+              </div>
+              <div class="tag-before">BEFORE</div>
+              <div class="tag-after">AFTER</div>
+            </div>
+          </div>
+
+          <!-- Non-blocking Loading Overlay -->
+          <div class="loading-pill" id="previewSpinner" style="display:none;">
+            <div class="spinner"></div>
+            <span id="previewSpinnerText">Rendering preview on background thread...</span>
+          </div>
+        </div>
+
+        <!-- Transport Bar -->
+        <div class="transport">
+          <button class="btn btn-ghost btn-icon" id="btnPlayPause" title="Play / Pause (Space)">
+            <svg class="ico" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+          </button>
+          <button class="btn btn-ghost btn-icon" id="btnPrevFrame" title="Previous Frame">
+            <svg class="ico" viewBox="0 0 24 24"><polygon points="19 20 9 12 19 4 19 20"/><line x1="5" y1="19" x2="5" y2="5"/></svg>
+          </button>
+          <button class="btn btn-ghost btn-icon" id="btnNextFrame" title="Next Frame">
+            <svg class="ico" viewBox="0 0 24 24"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" y1="5" x2="19" y2="19"/></svg>
+          </button>
+          <input type="range" id="timelineScrubber" min="0" max="100" value="0" />
+          <span class="timecode" id="timecodeLabel">00:00.00 · F0</span>
+        </div>
+      </section>
+    </main>
+
+    <!-- Bottom Export & Progress Dock -->
+    <footer class="dock">
+      <div class="dock-left">
+        <div class="summary-line" id="jobSummary">Add a video to start.</div>
+        <div class="progress-wrap">
+          <div class="progress-track"><div class="progress-fill" id="overallBar"></div></div>
+          <span class="progress-text" id="statusText">Ready.</span>
+        </div>
+      </div>
+      <div class="dock-actions">
+        <div class="out-dir-box" style="padding:3px 7px;" title="RAM budget for parallel frame batching & deep pipeline queues">
+          <span class="label-muted">RAM:</span>
+          <select id="selRamGb" style="border:none;padding:2px 4px;background:transparent;">
+            <option value="2">2 GB</option>
+            <option value="4">4 GB</option>
+            <option value="8" selected>8 GB (Turbo)</option>
+            <option value="12">12 GB</option>
+            <option value="16">16 GB (Max)</option>
+          </select>
+        </div>
+        <button class="btn btn-ghost btn-sm" id="btnToggleLogs">Logs</button>
+        <button class="btn btn-danger" id="btnCancel" style="display:none;">Stop / Cancel</button>
+        <button class="btn btn-primary btn-lg" id="btnStart">
+          <svg class="ico" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+          Start Processing
+        </button>
+      </div>
+    </footer>
+
+    <!-- Collapsible Log Drawer -->
+    <div class="log-drawer" id="logDrawer" style="display:none;">
+      <div class="log-head">
+        <span>Processing Logs</span>
+        <button class="btn-link" id="btnCloseLogs">Close</button>
+      </div>
+      <pre id="logOutput"></pre>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
+  <script src="/app.js"></script>
+</body>
+</html>
