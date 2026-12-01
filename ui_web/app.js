@@ -38,7 +38,9 @@
     zoom: 1,
     splitPct: 50,
     currentFrame: 0,
-    wmOnly: false,
+    removeEnabled: true,
+    overlayEnabled: true,
+    upscaleEnabled: false,
     saveClean: false,
     // Default: Kling AI watermark removal ON by default!
     removals: [
@@ -131,6 +133,10 @@
   const videoEl = $("videoPlayer");
   const canvas = $("overlayCanvas");
   const ctx = canvas.getContext("2d");
+  const dualOrigEl = $("videoDualOrig");
+  const dualFxEl = $("videoDualFx");
+  const dualCanvas = $("dualFxCanvas");
+  const dualCtx = dualCanvas.getContext("2d");
 
   function toast(msg) {
     const t = $("toast");
@@ -264,7 +270,9 @@
     if (!name || !name.trim()) return;
     const presets = loadStoredPresets();
     presets[name.trim()] = {
-      wmOnly: state.wmOnly,
+      removeEnabled: state.removeEnabled,
+      overlayEnabled: state.overlayEnabled,
+      upscaleEnabled: state.upscaleEnabled,
       saveClean: state.saveClean,
       removals: state.removals,
       timestamp: { ...state.timestamp, lastBox: null },
@@ -284,8 +292,14 @@
     const presets = loadStoredPresets();
     const p = presets[name];
     if (!p) return;
-    state.wmOnly = !!p.wmOnly;
-    $("chkWmOnly").checked = state.wmOnly;
+    if (p.removeEnabled !== undefined) { state.removeEnabled = !!p.removeEnabled; $("chkRemoveMaster").checked = state.removeEnabled; }
+    if (p.overlayEnabled !== undefined) { state.overlayEnabled = !!p.overlayEnabled; $("chkOverlayMaster").checked = state.overlayEnabled; }
+    if (p.upscaleEnabled !== undefined) {
+      state.upscaleEnabled = !!p.upscaleEnabled;
+      $("chkUpscaleEnabled").checked = state.upscaleEnabled;
+      $("rowSaveClean").style.display = state.upscaleEnabled ? "" : "none";
+      $("upscaleFields").style.opacity = state.upscaleEnabled ? "1" : "0.45";
+    }
     state.saveClean = !!p.saveClean;
     $("chkSaveClean").checked = state.saveClean;
     if (Array.isArray(p.removals)) state.removals = p.removals;
@@ -360,7 +374,7 @@
   }
 
   // Real-time 60fps handheld shake + exposure breathing + color grade + flip + vignette + grain preview!
-  function applyLiveRealismPreview(c, r, cw, ch, timeSec) {
+  function applyLiveRealismPreview(targetVideo, c, r, cw, ch, timeSec) {
     const flipX = state.borderCrop.flipHorizontal ? -1 : 1;
     let tf = "";
     if (r.enabled && r.shake > 0.005) {
@@ -378,16 +392,10 @@
     } else if (flipX < 0) {
       tf = "scaleX(-1)";
     }
-    videoEl.style.transform = tf;
+    targetVideo.style.transform = tf;
 
-    // Combine Realism exposure/warmth + Pro Color Grading into live CSS filter
     const cg = state.colorGrade;
-    let bright = 1.0;
-    let cont = 1.0;
-    let sat = 1.0;
-    let sepia = 0.0;
-    let hue = 0.0;
-
+    let bright = 1.0, cont = 1.0, sat = 1.0, sepia = 0.0, hue = 0.0;
     if (r.enabled) {
       bright *= 1.0 + 0.045 * r.exposureBreath * (0.65 * Math.sin(timeSec * 1.15) + 0.35 * Math.sin(timeSec * 3.1 + 0.8));
       if (r.warmth > 0) sepia += r.warmth * 0.35;
@@ -400,13 +408,12 @@
       if (cg.preset === "golden") sepia += 0.12;
       else if (cg.preset === "moody") hue -= 6;
     }
-    videoEl.style.filter = (r.enabled || cg.enabled)
+    targetVideo.style.filter = (r.enabled || cg.enabled)
       ? `brightness(${bright.toFixed(3)}) contrast(${cont.toFixed(3)}) saturate(${sat.toFixed(3)}) sepia(${sepia.toFixed(3)}) hue-rotate(${hue.toFixed(1)}deg)`
       : "";
 
     if (!r.enabled) return;
 
-    // Live Vignette overlay on canvas
     if (r.vignette > 0.01) {
       const grad = c.createRadialGradient(cw * 0.5, ch * 0.5, Math.min(cw, ch) * 0.25, cw * 0.5, ch * 0.5, Math.max(cw, ch) * 0.72);
       grad.addColorStop(0, "rgba(0,0,0,0)");
@@ -415,7 +422,6 @@
       c.fillRect(0, 0, cw, ch);
     }
 
-    // Lightweight animated CMOS sensor grain dots on canvas
     if (r.grain > 0.02) {
       const count = Math.round(900 * r.grain);
       c.save();
@@ -611,6 +617,7 @@
     if (!v) {
       $("stageEmpty").style.display = "";
       $("liveStage").style.display = "none";
+      $("dualStage").style.display = "none";
       $("compareStage").style.display = "none";
       $("previewMeta").textContent = "No video loaded";
       return;
@@ -619,6 +626,10 @@
     setViewMode(state.viewMode);
     videoEl.src = v.url;
     videoEl.load();
+    dualOrigEl.src = v.url;
+    dualOrigEl.load();
+    dualFxEl.src = v.url;
+    dualFxEl.load();
     state.currentFrame = 0;
     $("timelineScrubber").max = Math.max(1, v.frames - 1);
     $("timelineScrubber").value = 0;
@@ -1102,10 +1113,10 @@
       }
 
       // 0. Live 60fps Phone POV Realism FX Preview
-      applyLiveRealismPreview(ctx, state.realism, cw, ch, timeSec);
+      applyLiveRealismPreview(videoEl, ctx, state.realism, cw, ch, timeSec);
 
       // 1. Draw Watermark Removal Boxes (with 8 handles + draggable title bar)
-      state.removals.forEach((r) => {
+      if (state.removeEnabled) state.removals.forEach((r) => {
         if (!r.enabled) return;
         const x1 = r.x1 * cw, y1 = r.y1 * ch, x2 = r.x2 * cw, y2 = r.y2 * ch;
         const mx = (x1 + x2) * 0.5, my = (y1 + y2) * 0.5;
@@ -1149,7 +1160,7 @@
       });
 
       // 2. Draw Custom Brand Overlays (2D / 3D Perspective / Motion)
-      state.overlays.forEach((o) => {
+      if (state.overlayEnabled) state.overlays.forEach((o) => {
         if (!o.enabled || !o.imgEl) return;
         const quad = computeOverlayQuadCanvas(o, cw, ch, timeSec, v.duration);
         drawPerspectiveImage(ctx, o.imgEl, quad, o.opacity, o.blendMode);
@@ -1227,6 +1238,53 @@
         ctx.fillStyle = "#f4f4f5";
         ctx.fillText(lbl, gx1 + 12, gy1 + 18);
         ctx.restore();
+      }
+    } else if (v && state.viewMode === "dual" && dualFxEl.clientWidth > 0 && dualFxEl.clientHeight > 0) {
+      // Side-by-Side Synced Dual Video Player: Left = untouched Original, Right = live 60fps Effects!
+      if (dualCanvas.width !== dualFxEl.clientWidth || dualCanvas.height !== dualFxEl.clientHeight) {
+        dualCanvas.width = dualFxEl.clientWidth;
+        dualCanvas.height = dualFxEl.clientHeight;
+      }
+      const cw = dualCanvas.width, ch = dualCanvas.height;
+      dualCtx.clearRect(0, 0, cw, ch);
+
+      const timeSec = dualOrigEl.currentTime || 0;
+      if (!dualOrigEl.paused) {
+        if (Math.abs((dualFxEl.currentTime || 0) - timeSec) > 0.08) {
+          dualFxEl.currentTime = timeSec;
+        }
+        state.currentFrame = Math.min(v.frames - 1, Math.round(timeSec * v.fps));
+        $("timelineScrubber").value = state.currentFrame;
+        updateTimecode();
+      }
+      applyLiveRealismPreview(dualFxEl, dualCtx, state.realism, cw, ch, timeSec);
+      if (state.overlayEnabled) {
+        state.overlays.forEach((o) => {
+          if (!o.enabled || !o.imgEl) return;
+          const quad = computeOverlayQuadCanvas(o, cw, ch, timeSec, v.duration);
+          drawPerspectiveImage(dualCtx, o.imgEl, quad, o.opacity, o.blendMode);
+        });
+      }
+      drawTimestampCanvas(dualCtx, state.timestamp, cw, ch, timeSec);
+      if (state.borderCrop.enabled) {
+        const bc = state.borderCrop;
+        const z = (bc.extraZoomPct || 0) * 0.005;
+        let gx1 = cw * z, gy1 = ch * z, gx2 = cw * (1 - z), gy2 = ch * (1 - z);
+        let gw = gx2 - gx1, gh = gy2 - gy1;
+        if (bc.targetAspect !== "original") {
+          const map = { "9:16": 9 / 16, "16:9": 16 / 9, "4:5": 4 / 5, "1:1": 1 };
+          const tr = map[bc.targetAspect] || (gw / Math.max(1, gh));
+          const cr = gw / Math.max(1, gh);
+          if (cr > tr) { const nw = gh * tr; gx1 += (gw - nw) * 0.5; gx2 = gx1 + nw; }
+          else if (cr < tr) { const nh = gw / tr; gy1 += (gh - nh) * 0.5; gy2 = gy1 + nh; }
+        }
+        dualCtx.save();
+        dualCtx.fillStyle = "rgba(0,0,0,0.52)";
+        dualCtx.fillRect(0, 0, cw, gy1); dualCtx.fillRect(0, gy2, cw, ch - gy2);
+        dualCtx.fillRect(0, gy1, gx1, gy2 - gy1); dualCtx.fillRect(gx2, gy1, cw - gx2, gy2 - gy1);
+        dualCtx.strokeStyle = "#f4f4f5"; dualCtx.lineWidth = 1.5; dualCtx.setLineDash([5, 4]);
+        dualCtx.strokeRect(gx1, gy1, gx2 - gx1, gy2 - gy1);
+        dualCtx.restore();
       }
     }
     requestAnimationFrame(drawLoop);
@@ -1446,14 +1504,14 @@
   // ---------------- Build Watermark Config Payload ----------------
   function buildWatermarkConfig() {
     return {
-      removals: state.removals.filter((r) => r.enabled).map((r) => ({
+      removals: state.removeEnabled ? state.removals.filter((r) => r.enabled).map((r) => ({
         preset: r.preset,
         method: r.method,
         enabled: true,
         x1: r.x1, y1: r.y1, x2: r.x2, y2: r.y2,
         strength: r.strength,
-      })),
-      overlays: state.overlays.filter((o) => o.enabled && o.imagePath).map((o) => ({
+      })) : [],
+      overlays: state.overlayEnabled ? state.overlays.filter((o) => o.enabled && o.imagePath).map((o) => ({
         enabled: true,
         image_path: o.imagePath,
         opacity: o.opacity,
@@ -1468,7 +1526,7 @@
         motion: o.motion,
         motion_speed: o.motionSpeed,
         drift_end_x: o.driftEndX, drift_end_y: o.driftEndY,
-      })),
+      })) : [],
       timestamp: {
         enabled: state.timestamp.enabled,
         style: state.timestamp.style,
@@ -1526,6 +1584,8 @@
     const v = activeVideo();
     if (!v) { toast("Load a video first!"); return; }
     videoEl.pause();
+    dualOrigEl.pause();
+    dualFxEl.pause();
     $("btnPlayPause").innerHTML = SVG_PLAY;
     setViewMode("compare");
     showSpinner("Rendering exact C++ Before/After preview...");
@@ -1535,7 +1595,7 @@
     const payload = {
       video: v.path,
       frame: state.currentFrame,
-      scale: state.wmOnly ? 1 : (scales[0] || 2),
+      scale: state.upscaleEnabled ? (scales[0] || 2) : 1,
       upscaler: algos[0] || "mfsr",
       progressive: $("chkProgressive").checked,
       denoise: $("selDenoise").value,
@@ -1558,7 +1618,7 @@
       }
       $("imgBefore").src = res.before_url + "&t=" + Date.now();
       $("imgAfter").src = res.after_url + "&t=" + Date.now();
-      $("previewMeta").textContent = `Preview F${res.frame} (${payload.scale}× ${state.wmOnly ? "WM-Only" : payload.upscaler}) · ${res.elapsed_ms} ms`;
+      $("previewMeta").textContent = `Preview F${res.frame} (${payload.scale}× ${state.upscaleEnabled ? payload.upscaler : "1× FX"}) · ${res.elapsed_ms} ms`;
     } catch (e) {
       toast("Preview request failed.");
     } finally {
@@ -1571,8 +1631,21 @@
     document.querySelectorAll("#viewModeGroup .seg-btn").forEach((b) => b.classList.toggle("active", b.dataset.view === mode));
     const hasVid = !!activeVideo();
     $("liveStage").style.display = hasVid && mode === "live" ? "flex" : "none";
+    $("dualStage").style.display = hasVid && mode === "dual" ? "flex" : "none";
     $("compareStage").style.display = hasVid && mode === "compare" ? "flex" : "none";
     $("zoomGroup").style.display = hasVid && mode === "compare" ? "flex" : "none";
+    if (mode === "dual" && hasVid) {
+      videoEl.pause();
+      const t = state.currentFrame / Math.max(1, activeVideo().fps);
+      dualOrigEl.currentTime = t;
+      dualFxEl.currentTime = t;
+      $("btnPlayPause").innerHTML = SVG_PLAY;
+    } else if (mode === "live" && hasVid) {
+      dualOrigEl.pause();
+      dualFxEl.pause();
+      videoEl.currentTime = state.currentFrame / Math.max(1, activeVideo().fps);
+      $("btnPlayPause").innerHTML = SVG_PLAY;
+    }
   }
 
   // ---------------- Batch Export & Polling ----------------
@@ -1580,15 +1653,15 @@
     if (!state.videos.length) { toast("Please add at least one video."); return; }
     const scales = getSelectedScales();
     const algos = getSelectedAlgos();
-    if (!state.wmOnly && (!scales.length || !algos.length)) {
-      toast("Select at least one Scale and one Algorithm (or enable Watermark-Only mode).");
+    if (state.upscaleEnabled && (!scales.length || !algos.length)) {
+      toast("Select at least one Scale and one Algorithm in the Upscale tab.");
       return;
     }
 
     const payload = {
       inputs: state.videos.map((v) => v.path),
       output_dir: $("outputDirInput").value,
-      watermark_only: state.wmOnly,
+      watermark_only: !state.upscaleEnabled,
       save_clean: state.saveClean,
       scales,
       algorithms: algos,
@@ -1673,20 +1746,30 @@
 
   function updateSummary() {
     const nv = state.videos.length;
-    const nRm = state.removals.filter((r) => r.enabled).length;
-    const nOv = state.overlays.filter((o) => o.enabled).length;
+    const nRm = state.removeEnabled ? state.removals.filter((r) => r.enabled).length : 0;
+    const nOv = state.overlayEnabled ? state.overlays.filter((o) => o.enabled).length : 0;
     const scales = getSelectedScales();
     const algos = getSelectedAlgos();
+
+    // Update live green active dots on each tab button
+    const setDot = (id, on) => { const el = $(id); if (el) el.classList.toggle("on", !!on); };
+    setDot("dot-remove", nRm > 0 || state.borderCrop.enabled || state.borderCrop.flipHorizontal);
+    setDot("dot-overlay", nOv > 0);
+    setDot("dot-timestamp", state.timestamp.enabled);
+    setDot("dot-realism", state.realism.enabled || state.colorGrade.enabled);
+    setDot("dot-upscale", state.upscaleEnabled);
+
     const parts = [`${nv} video(s)`];
     if (nRm) parts.push(`${nRm} WM remover(s)`);
     if (nOv) parts.push(`${nOv} brand overlay(s)`);
     if (state.timestamp.enabled) parts.push(`Timestamp (${state.timestamp.style.toUpperCase()})`);
     if (state.realism.enabled) parts.push(`Phone POV (${state.realism.preset})`);
+    if (state.colorGrade.enabled) parts.push(`Color (${state.colorGrade.preset})`);
     if (state.borderCrop.enabled) parts.push(`Auto-Crop (${state.borderCrop.targetAspect})`);
-    if (state.wmOnly) parts.push("1× Watermark-Only");
+    if (!state.upscaleEnabled) parts.push("1× Original Res");
     else parts.push(`${scales.map((s) => s + "×").join("/") || "none"} × ${algos.length} algo(s)`);
-    const totalOut = nv * (state.wmOnly ? 1 : (scales.length * algos.length + (state.saveClean ? 1 : 0)));
-    parts.push(`→ ${totalOut} output(s)`);
+    const totalOut = nv * (!state.upscaleEnabled ? 1 : (scales.length * algos.length + (state.saveClean ? 1 : 0)));
+    parts.push(`-> ${totalOut} output(s)`);
     $("jobSummary").textContent = parts.join(" · ");
   }
 
@@ -1727,12 +1810,13 @@
       });
     };
 
-    // Watermark only toggle
-    $("chkWmOnly").onchange = (e) => {
-      state.wmOnly = e.target.checked;
-      $("rowSaveClean").style.display = state.wmOnly ? "none" : "";
-      $("upscaleDisabledNote").style.display = state.wmOnly ? "" : "none";
-      $("upscaleFields").style.opacity = state.wmOnly ? "0.45" : "1";
+    // Per-tab master enable toggles
+    $("chkRemoveMaster").onchange = (e) => { state.removeEnabled = e.target.checked; updateSummary(); };
+    $("chkOverlayMaster").onchange = (e) => { state.overlayEnabled = e.target.checked; updateSummary(); };
+    $("chkUpscaleEnabled").onchange = (e) => {
+      state.upscaleEnabled = e.target.checked;
+      $("rowSaveClean").style.display = state.upscaleEnabled ? "" : "none";
+      $("upscaleFields").style.opacity = state.upscaleEnabled ? "1" : "0.45";
       updateSummary();
     };
     $("chkSaveClean").onchange = (e) => { state.saveClean = e.target.checked; updateSummary(); };
@@ -1896,19 +1980,37 @@
     });
     window.addEventListener("mouseup", () => { splitting = false; });
 
-    // Transport controls
+    // Transport controls (works seamlessly in both Live Edit and Side-by-Side Dual Play!)
     $("btnPlayPause").onclick = () => {
       const v = activeVideo(); if (!v) return;
-      setViewMode("live");
-      if (videoEl.paused) { videoEl.play(); $("btnPlayPause").innerHTML = SVG_PAUSE; }
-      else { videoEl.pause(); $("btnPlayPause").innerHTML = SVG_PLAY; }
+      if (state.viewMode === "compare") setViewMode("live");
+      if (state.viewMode === "dual") {
+        if (dualOrigEl.paused) {
+          dualFxEl.currentTime = dualOrigEl.currentTime;
+          dualOrigEl.play();
+          dualFxEl.play();
+          $("btnPlayPause").innerHTML = SVG_PAUSE;
+        } else {
+          dualOrigEl.pause();
+          dualFxEl.pause();
+          $("btnPlayPause").innerHTML = SVG_PLAY;
+        }
+      } else {
+        if (videoEl.paused) { videoEl.play(); $("btnPlayPause").innerHTML = SVG_PAUSE; }
+        else { videoEl.pause(); $("btnPlayPause").innerHTML = SVG_PLAY; }
+      }
     };
     const seekFrame = (f) => {
       const v = activeVideo(); if (!v) return;
       videoEl.pause();
+      dualOrigEl.pause();
+      dualFxEl.pause();
       $("btnPlayPause").innerHTML = SVG_PLAY;
       state.currentFrame = Math.max(0, Math.min(v.frames - 1, f));
-      videoEl.currentTime = state.currentFrame / Math.max(1, v.fps);
+      const t = state.currentFrame / Math.max(1, v.fps);
+      videoEl.currentTime = t;
+      dualOrigEl.currentTime = t;
+      dualFxEl.currentTime = t;
       $("timelineScrubber").value = state.currentFrame;
       updateTimecode();
     };

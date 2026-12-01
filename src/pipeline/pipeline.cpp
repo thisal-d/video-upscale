@@ -9,6 +9,8 @@
 #include <mutex>
 #include <thread>
 
+#include <opencv2/imgproc.hpp>
+
 #include "core/bounded_queue.hpp"
 #include "core/error.hpp"
 #include "core/frame_pool.hpp"
@@ -262,6 +264,31 @@ RunReport runUpscale(const PipelineOptions& opt) {
                            ? inInfo.durationSec
                            : (inInfo.frameCountEstimate > 0 ? inInfo.frameCountEstimate / fps : 10.0);
     wmEngine->prepare(inInfo.width, inInfo.height, report.outWidth, report.outHeight, fps, dur);
+
+    // Pre-compute ONE rock-steady static border crop across sampled frames (zero per-frame jumping!)
+    if (opt.watermark.borderCrop.enabled) {
+      std::vector<cv::Mat> samples;
+      if (opt.watermark.borderCrop.autoTrimBars) {
+        VideoDecoder sampleDec;
+        sampleDec.open(opt.input, DecoderOptions{opt.cfg.decoderThreads});
+        VideoFrame sf;
+        sf.allocate(inInfo.width, inInfo.height);
+        const int64_t totalEst = std::max<int64_t>(1, inInfo.frameCountEstimate);
+        const int64_t stride = std::max<int64_t>(1, totalEst / 6);
+        int64_t readIdx = 0;
+        while (samples.size() < 6 && sampleDec.read(sf)) {
+          if (readIdx % stride == 0) {
+            cv::Mat bgr = videoFrameToBgr(sf);
+            if (opt.cfg.scale > 1) {
+              cv::resize(bgr, bgr, cv::Size(baseOutW, baseOutH), 0, 0, cv::INTER_LINEAR);
+            }
+            samples.push_back(std::move(bgr));
+          }
+          ++readIdx;
+        }
+      }
+      wmEngine->computeStaticBorderCrop(samples);
+    }
   }
   const double tbSec = inInfo.timeBase.valid() ? inInfo.timeBase.toDouble() : (1.0 / 30.0);
   const double fpsEst = inInfo.avgFrameRate.valid() ? inInfo.avgFrameRate.toDouble() : 30.0;
@@ -339,24 +366,35 @@ RunReport runUpscale(const PipelineOptions& opt) {
 
           Stopwatch s;
           const int nBatch = static_cast<int>(batch.size());
+          std::vector<FramePtr> outBatch(static_cast<std::size_t>(nBatch));
+          for (int bi = 0; bi < nBatch; ++bi) {
+            outBatch[static_cast<std::size_t>(bi)] = outPool.acquire();
+          }
 #pragma omp parallel for schedule(dynamic, 1)
           for (int bi = 0; bi < nBatch; ++bi) {
-            auto& f = *batch[static_cast<std::size_t>(bi)];
-            cv::Mat bgr = videoFrameToBgr(f);
+            const auto& inF = *batch[static_cast<std::size_t>(bi)];
+            auto& outF = *outBatch[static_cast<std::size_t>(bi)];
+            outF.pts = inF.pts;
+            outF.duration = inF.duration;
+            outF.index = inF.index;
+            outF.segment = inF.segment;
+            outF.sceneCut = inF.sceneCut;
+
+            cv::Mat bgr = videoFrameToBgr(inF);
             if (opt.watermark.hasRemovals()) {
               wmEngine->applyRemovalsBgr(bgr);
             }
             if (opt.watermark.hasOverlays() || opt.watermark.hasTimestamp() || opt.watermark.hasRealism() || opt.watermark.hasBorderCrop() || opt.watermark.hasColorGrade()) {
-              const double tSec = (f.pts > 0 && inInfo.timeBase.valid())
-                                      ? static_cast<double>(f.pts - inInfo.startPts) * tbSec
-                                      : static_cast<double>(f.index) / fpsEst;
-              wmEngine->applyOverlaysBgr(bgr, f.index, std::max(0.0, tSec));
+              const double tSec = (inF.pts > 0 && inInfo.timeBase.valid())
+                                      ? static_cast<double>(inF.pts - inInfo.startPts) * tbSec
+                                      : static_cast<double>(inF.index) / fpsEst;
+              wmEngine->applyOverlaysBgr(bgr, inF.index, std::max(0.0, tSec));
             }
-            bgrToVideoFrame(bgr, f);
+            bgrToVideoFrame(bgr, outF);
           }
           tProc.add(s.seconds());
 
-          for (auto& fp : batch) {
+          for (auto& fp : outBatch) {
             if (abortFlag.load(std::memory_order_relaxed)) break;
             encQ.push(std::move(fp));
           }

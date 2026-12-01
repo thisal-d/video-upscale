@@ -678,58 +678,51 @@ void applyColorGradeOnBgr(cv::Mat& bgr, const ColorGradeConfig& cg) {
   }
 }
 
-void applyBorderCropOnBgr(cv::Mat& bgr, const BorderCropConfig& bc, int targetW, int targetH) {
-  if (!bc.enabled) return;
-  const int w = bgr.cols;
-  const int h = bgr.rows;
-  if (w < 16 || h < 16) return;
-
+cv::Rect computeStaticCropRectFromBgr(int w, int h, const BorderCropConfig& bc, int targetW, int targetH,
+                                      const std::vector<cv::Mat>& samples) {
   int x1 = 0, y1 = 0, x2 = w, y2 = h;
 
-  // 1. Auto-detect & strip solid black/white/uniform letterbox or pillarbox bars
-  if (bc.autoTrimBars) {
-    auto isUniformRow = [&](int y) -> bool {
-      const cv::Vec3b* row = bgr.ptr<cv::Vec3b>(y);
-      const cv::Vec3b ref = row[w / 2];
-      // Check if mostly near-black, near-white, or flat uniform bar
-      int diffCount = 0;
-      const int step = std::max(1, w / 64);
-      int samples = 0;
-      for (int x = 0; x < w; x += step) {
-        const cv::Vec3b& p = row[x];
-        const int d = std::abs(p[0] - ref[0]) + std::abs(p[1] - ref[1]) + std::abs(p[2] - ref[2]);
-        if (d > 24) ++diffCount;
-        ++samples;
+  // 1. Strict pure-black / pure-white bar detection across ALL sampled frames (never mistakes dark night sky for a bar!)
+  if (bc.autoTrimBars && !samples.empty()) {
+    auto isStrictBarRow = [&](int y) -> bool {
+      for (const auto& img : samples) {
+        if (img.cols != w || img.rows != h) continue;
+        const cv::Vec3b* row = img.ptr<cv::Vec3b>(y);
+        const int step = std::max(1, w / 64);
+        bool allBlack = true, allWhite = true;
+        for (int x = 0; x < w; x += step) {
+          const cv::Vec3b& p = row[x];
+          if (p[0] > 10 || p[1] > 10 || p[2] > 10) allBlack = false;
+          if (p[0] < 246 || p[1] < 246 || p[2] < 246) allWhite = false;
+          if (!allBlack && !allWhite) return false;
+        }
       }
-      if (diffCount > samples / 16) return false;
-      const int lum = (ref[0] + ref[1] + ref[2]) / 3;
-      return (lum <= 22 || lum >= 238);
+      return true;
     };
-    auto isUniformCol = [&](int x) -> bool {
-      const cv::Vec3b ref = bgr.at<cv::Vec3b>(h / 2, x);
-      int diffCount = 0;
-      const int step = std::max(1, h / 64);
-      int samples = 0;
-      for (int y = 0; y < h; y += step) {
-        const cv::Vec3b& p = bgr.at<cv::Vec3b>(y, x);
-        const int d = std::abs(p[0] - ref[0]) + std::abs(p[1] - ref[1]) + std::abs(p[2] - ref[2]);
-        if (d > 24) ++diffCount;
-        ++samples;
+    auto isStrictBarCol = [&](int x) -> bool {
+      for (const auto& img : samples) {
+        if (img.cols != w || img.rows != h) continue;
+        const int step = std::max(1, h / 64);
+        bool allBlack = true, allWhite = true;
+        for (int y = 0; y < h; y += step) {
+          const cv::Vec3b& p = img.at<cv::Vec3b>(y, x);
+          if (p[0] > 10 || p[1] > 10 || p[2] > 10) allBlack = false;
+          if (p[0] < 246 || p[1] < 246 || p[2] < 246) allWhite = false;
+          if (!allBlack && !allWhite) return false;
+        }
       }
-      if (diffCount > samples / 16) return false;
-      const int lum = (ref[0] + ref[1] + ref[2]) / 3;
-      return (lum <= 22 || lum >= 238);
+      return true;
     };
 
     const int maxTrimY = h / 3;
     const int maxTrimX = w / 3;
-    while (y1 < maxTrimY && isUniformRow(y1)) ++y1;
-    while (y2 > h - maxTrimY && isUniformRow(y2 - 1)) --y2;
-    while (x1 < maxTrimX && isUniformCol(x1)) ++x1;
-    while (x2 > w - maxTrimX && isUniformCol(x2 - 1)) --x2;
+    while (y1 < maxTrimY && isStrictBarRow(y1)) ++y1;
+    while (y2 > h - maxTrimY && isStrictBarRow(y2 - 1)) --y2;
+    while (x1 < maxTrimX && isStrictBarCol(x1)) ++x1;
+    while (x2 > w - maxTrimX && isStrictBarCol(x2 - 1)) --x2;
   }
 
-  // 2. Apply extra safety edge zoom (trims 2-15% dead border lines)
+  // 2. Apply extra safety edge zoom
   const float zoomPct = std::clamp(bc.extraZoomPct, 0.0f, 20.0f);
   if (zoomPct > 0.05f) {
     const int cw = x2 - x1;
@@ -742,7 +735,7 @@ void applyBorderCropOnBgr(cv::Mat& bgr, const BorderCropConfig& bc, int targetW,
     }
   }
 
-  // 3. Center-crop to exact target aspect ratio (zero stretching, zero bars!)
+  // 3. Center-crop to exact target aspect ratio
   const int cw = std::max(16, x2 - x1);
   const int ch = std::max(16, y2 - y1);
   const double dstAspect = static_cast<double>(targetW) / std::max(1, targetH);
@@ -764,9 +757,16 @@ void applyBorderCropOnBgr(cv::Mat& bgr, const BorderCropConfig& bc, int targetW,
   y1 = std::clamp(y1, 0, h - 2);
   x2 = std::clamp(x2, x1 + 2, w);
   y2 = std::clamp(y2, y1 + 2, h);
+  return cv::Rect(x1, y1, x2 - x1, y2 - y1);
+}
 
-  if (x1 != 0 || y1 != 0 || x2 != w || y2 != h || w != targetW || h != targetH) {
-    cv::Mat cropped = bgr(cv::Rect(x1, y1, x2 - x1, y2 - y1));
+void applyLockedCropOnBgr(cv::Mat& bgr, const cv::Rect& cropRect, int targetW, int targetH) {
+  const int w = bgr.cols;
+  const int h = bgr.rows;
+  cv::Rect r = cropRect & cv::Rect(0, 0, w, h);
+  if (r.width < 16 || r.height < 16) r = cv::Rect(0, 0, w, h);
+  if (r.x != 0 || r.y != 0 || r.width != w || r.height != h || w != targetW || h != targetH) {
+    cv::Mat cropped = bgr(r);
     cv::Mat resized;
     cv::resize(cropped, resized, cv::Size(targetW, targetH), 0, 0, cv::INTER_LANCZOS4);
     bgr = resized;
@@ -1065,12 +1065,26 @@ void WatermarkEngine::applyRemovalsFrame(VideoFrame& frame) const {
   bgrToVideoFrame(bgr, frame);
 }
 
+void WatermarkEngine::computeStaticBorderCrop(const std::vector<cv::Mat>& sampleFramesBgr) {
+  if (!cfg_.borderCrop.enabled) {
+    hasLockedCrop_ = false;
+    return;
+  }
+  const int baseW = sampleFramesBgr.empty() ? outW_ : sampleFramesBgr.front().cols;
+  const int baseH = sampleFramesBgr.empty() ? outH_ : sampleFramesBgr.front().rows;
+  lockedCropRect_ = computeStaticCropRectFromBgr(baseW, baseH, cfg_.borderCrop, outW_, outH_, sampleFramesBgr);
+  hasLockedCrop_ = true;
+}
+
 void WatermarkEngine::applyOverlaysBgr(cv::Mat& bgr, int64_t frameIndex, double timeSec) const {
   if (cfg_.borderCrop.flipHorizontal) {
     cv::flip(bgr, bgr, 1);
   }
   if (cfg_.borderCrop.enabled) {
-    applyBorderCropOnBgr(bgr, cfg_.borderCrop, outW_, outH_);
+    const cv::Rect cropR = hasLockedCrop_
+                               ? lockedCropRect_
+                               : computeStaticCropRectFromBgr(bgr.cols, bgr.rows, cfg_.borderCrop, outW_, outH_, {});
+    applyLockedCropOnBgr(bgr, cropR, outW_, outH_);
   }
   if (cfg_.colorGrade.enabled) {
     applyColorGradeOnBgr(bgr, cfg_.colorGrade);

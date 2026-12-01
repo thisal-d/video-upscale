@@ -142,6 +142,9 @@ class WatermarkEngine {
   // Pre-loads overlay images (throws vu::Error if an enabled overlay image cannot be read).
   void prepare(int inWidth, int inHeight, int outWidth, int outHeight, double fps, double durationSec);
 
+  // Computes ONE rock-solid static border-trim crop rect (never jumps frame-to-frame!).
+  void computeStaticBorderCrop(const std::vector<cv::Mat>& sampleFramesBgr);
+
   // Optional: estimates a temporal static mask for semi-transparent presets (e.g. gemini/kling)
   // from a few sampled BGR frames.
   void estimateStaticMasks(const std::vector<cv::Mat>& sampleFramesBgr);
@@ -165,6 +168,8 @@ class WatermarkEngine {
   int outW_ = 0, outH_ = 0;
   double fps_ = 30.0;
   double durationSec_ = 10.0;
+  cv::Rect lockedCropRect_;  // Static crop rect locked across all frames (prevents jitter!)
+  bool hasLockedCrop_ = false;
   std::vector<cv::Mat> staticMasks_;  // parallel to cfg_.removals (may be empty)
   std::vector<PreparedOverlay> preparedOverlays_;
 };

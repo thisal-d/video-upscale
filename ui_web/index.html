@@ -58,13 +58,13 @@
           </div>
         </section>
 
-        <!-- Mode Tabs -->
+        <!-- Mode Tabs with Live Active Status Dots -->
         <nav class="tabs tabs-5">
-          <button class="tab active" data-tab="remove">Remove</button>
-          <button class="tab" data-tab="overlay">Brand</button>
-          <button class="tab" data-tab="timestamp">Time</button>
-          <button class="tab" data-tab="realism">Realism</button>
-          <button class="tab" data-tab="upscale">Upscale</button>
+          <button class="tab active" data-tab="remove"><span class="tab-dot" id="dot-remove"></span>Remove</button>
+          <button class="tab" data-tab="overlay"><span class="tab-dot" id="dot-overlay"></span>Brand</button>
+          <button class="tab" data-tab="timestamp"><span class="tab-dot" id="dot-timestamp"></span>Time</button>
+          <button class="tab" data-tab="realism"><span class="tab-dot" id="dot-realism"></span>Realism</button>
+          <button class="tab" data-tab="upscale"><span class="tab-dot" id="dot-upscale"></span>Upscale</button>
         </nav>
 
         <!-- Tab Contents -->
@@ -73,17 +73,10 @@
           <section class="tab-pane active" id="tab-remove">
             <div class="panel-card">
               <label class="toggle-row">
-                <input type="checkbox" id="chkWmOnly" />
+                <input type="checkbox" id="chkRemoveMaster" checked />
                 <div>
-                  <div class="toggle-title">Watermark Only Mode (1×)</div>
-                  <div class="toggle-sub">No upscaling or quality change — fast clean export</div>
-                </div>
-              </label>
-              <label class="toggle-row" id="rowSaveClean" style="margin-top:8px;">
-                <input type="checkbox" id="chkSaveClean" />
-                <div>
-                  <div class="toggle-title">Also save 1× cleaned copy</div>
-                  <div class="toggle-sub">Export clean 1× video alongside upscaled output</div>
+                  <div class="toggle-title">Enable Watermark Removal</div>
+                  <div class="toggle-sub">Master switch for all watermark removal regions below</div>
                 </div>
               </label>
             </div>
@@ -148,6 +141,15 @@
 
           <!-- TAB 2: ADD CUSTOM BRAND WATERMARK (2D / 3D / MOTION) -->
           <section class="tab-pane" id="tab-overlay">
+            <div class="panel-card">
+              <label class="toggle-row">
+                <input type="checkbox" id="chkOverlayMaster" checked />
+                <div>
+                  <div class="toggle-title">Enable Brand Watermark Overlays</div>
+                  <div class="toggle-sub">Master switch for all custom 2D / 3D brand logos below</div>
+                </div>
+              </label>
+            </div>
             <div class="panel-card">
               <div class="dropzone" id="logoDropzone">
                 <div class="drop-icon">
@@ -444,10 +446,23 @@
 
           <!-- TAB 5: UPSCALE & ENHANCE -->
           <section class="tab-pane" id="tab-upscale">
-            <div id="upscaleDisabledNote" class="hint-box warn" style="display:none;">
-              Watermark-Only Mode is active. Turn it off in <b>Remove WM</b> tab to enable upscaling.
+            <div class="panel-card">
+              <label class="toggle-row">
+                <input type="checkbox" id="chkUpscaleEnabled" />
+                <div>
+                  <div class="toggle-title">Enable Video Upscaling (2× – 8×)</div>
+                  <div class="toggle-sub">Turn OFF to export at original 1× resolution with your active effects</div>
+                </div>
+              </label>
+              <label class="toggle-row" id="rowSaveClean" style="margin-top:8px;display:none;">
+                <input type="checkbox" id="chkSaveClean" />
+                <div>
+                  <div class="toggle-title">Also save 1× copy</div>
+                  <div class="toggle-sub">Export 1× processed video alongside upscaled output</div>
+                </div>
+              </label>
             </div>
-            <div id="upscaleFields">
+            <div id="upscaleFields" style="opacity:0.45;">
               <div class="panel-card">
                 <div class="card-head"><span>Output Scale(s)</span></div>
                 <div class="chip-group" id="scaleChips">
@@ -546,9 +561,10 @@
       <!-- Center Studio Preview Stage -->
       <section class="stage">
         <div class="stage-toolbar">
-          <div class="segmented" id="viewModeGroup">
-            <button class="seg-btn active" data-view="live">Live Edit &amp; Motion</button>
-            <button class="seg-btn" data-view="compare">Before / After Preview</button>
+          <div class="segmented" id="viewModeGroup" style="width:410px;">
+            <button class="seg-btn active" data-view="live">Live Edit</button>
+            <button class="seg-btn" data-view="dual">Side-by-Side Play</button>
+            <button class="seg-btn" data-view="compare">Before / After (Exact)</button>
           </div>
 
           <div class="stage-right-tools">
@@ -584,6 +600,23 @@
           <div class="live-stage" id="liveStage" style="display:none;">
             <video id="videoPlayer" playsinline muted></video>
             <canvas id="overlayCanvas"></canvas>
+          </div>
+
+          <!-- SIDE-BY-SIDE SYNCED DUAL VIDEO PLAYER (ORIGINAL vs WITH EFFECTS) -->
+          <div class="dual-stage" id="dualStage" style="display:none;">
+            <div class="dual-pane">
+              <div class="dual-video-box">
+                <video id="videoDualOrig" playsinline muted></video>
+                <div class="tag-before">ORIGINAL</div>
+              </div>
+            </div>
+            <div class="dual-pane">
+              <div class="dual-video-box">
+                <video id="videoDualFx" playsinline muted></video>
+                <canvas id="dualFxCanvas"></canvas>
+                <div class="tag-after">WITH EFFECTS</div>
+              </div>
+            </div>
           </div>
 
           <!-- BEFORE / AFTER SPLIT COMPARISON -->
