@@ -1,4 +1,5 @@
 :root {
+  color-scheme: dark;
   --bg: #0e0e10;
   --surface: #161618;
   --surface-2: #1e1e21;
@@ -248,10 +249,15 @@ input[type="text"], pre { user-select: text; }
 .ctrl-col { display: flex; flex-direction: column; gap: 4px; }
 .ctrl-col label { font-size: 11px; color: var(--muted); font-weight: 600; display: flex; justify-content: space-between; }
 select {
-  background: var(--bg); border: 1px solid var(--border); color: var(--text);
+  color-scheme: dark;
+  background-color: #161618; border: 1px solid var(--border); color: var(--text);
   border-radius: 6px; padding: 6px 8px; font-size: 12px; outline: none;
 }
 select:focus { border-color: rgba(255, 255, 255, 0.4); }
+select option, select optgroup {
+  background-color: #161618;
+  color: #f4f4f5;
+}
 
 .divider { height: 1px; background: var(--border); margin: 10px 0; }
 .sub-head { font-size: 11.5px; font-weight: 700; color: var(--text); margin-bottom: 7px; }
