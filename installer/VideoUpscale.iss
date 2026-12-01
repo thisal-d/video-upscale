@@ -1,5 +1,5 @@
 #define MyAppName "VideoUpscale Studio"
-#define MyAppVersion "0.3.0"
+#define MyAppVersion "0.2.0"
 #define MyAppPublisher "VideoUpscale"
 #define MyAppExeName "VideoUpscaleUI.exe"
 

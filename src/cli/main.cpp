@@ -508,7 +508,7 @@ int main(int argc, char** argv) {
       return 0;
     }
     if (cmd == "--version" || cmd == "version") {
-      std::cout << "VideoUpscale 0.3.0\n"
+      std::cout << "VideoUpscale 0.2.0\n"
                 << "CPU: " << vu::sys::cpuName() << " (" << vu::sys::hardwareThreads() << " threads)\n"
                 << "OpenMP: " << (vu::compute::openmpAvailable() ? "yes" : "no")
                 << " | AVX2: " << (vu::compute::avx2KernelsAvailable() ? "yes" : "no") << '\n';

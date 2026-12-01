@@ -1,16 +1,16 @@
-# VideoUpscale Studio v0.3.0 — Release Notes
+# VideoUpscale Studio v0.2.0 — Release Notes
 
 ## Highlights
-**VideoUpscale Studio v0.3.0** is a major architecture, UI, and creator-feature overhaul. The legacy Python/PyInstaller Tkinter GUI has been completely replaced with a lightweight **native C++20 Win32 + WebView2** desktop application, cutting the Windows installer size by **61%** (`145.9 MB` -> **`56.75 MB`**, 100% offline) while adding full multi-core OpenMP acceleration and a complete creator toolkit for AI video cleanup and social publishing.
+**VideoUpscale Studio v0.2.0** is a major architecture, UI, and creator-feature overhaul. The legacy Python/PyInstaller Tkinter GUI has been completely replaced with a lightweight **native C++20 Win32 + WebView2** desktop application, cutting the Windows installer size by **61%** (`145.9 MB` -> **`56.75 MB`**, 100% offline) while adding full multi-core OpenMP acceleration and a complete creator toolkit for AI video cleanup and social publishing.
 
 ---
 
 ## Included Production Artifact
-- **`VideoUpscale-0.3.0-Setup.exe`** (~56.8 MB) — Standalone Windows x64 Inno Setup installer (installs **VideoUpscale Studio** native WebView2 UI, `videoupscale.exe` C++20 engine, trimmed FFmpeg & OpenCV runtime DLLs, and preset configs; 100% offline, zero Python required).
+- **`VideoUpscale-0.2.0-Setup.exe`** (~56.8 MB) — Standalone Windows x64 Inno Setup installer (installs **VideoUpscale Studio** native WebView2 UI, `videoupscale.exe` C++20 engine, trimmed FFmpeg & OpenCV runtime DLLs, and preset configs; 100% offline, zero Python required).
 
 ---
 
-## What's New in v0.3.0
+## What's New in v0.2.0
 
 ### 1. Native WebView2 Studio UI & 61% Smaller Build Size
 - Replaced Python/PyInstaller/Tkinter with a tiny native **C++20 Win32 + WebView2** shell (`VideoUpscaleUI.exe`) and eliminated duplicate FFmpeg/OpenCV binaries.

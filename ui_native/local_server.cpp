@@ -546,7 +546,7 @@ void LocalServer::handleClient(uintptr_t rawSock) {
   try {
     if (method == "GET" && path == "/api/info") {
       json j = {
-          {"version", "0.3.0"},
+          {"version", "0.2.0"},
           {"cli_found", fs::is_regular_file(cliExe_)},
           {"cli_path", wideToUtf8(cliExe_.wstring())},
           {"default_output_dir", defaultOutputFolder()},

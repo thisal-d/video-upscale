@@ -61,12 +61,12 @@ Write-Host "[installer] Compiling Inno Setup installer via $iscc..."
 & $iscc (Join-Path $root 'installer\VideoUpscale.iss')
 if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE" }
 
-$setupExe = Join-Path $buildDir 'installer\VideoUpscale-0.3.0-Setup.exe'
+$setupExe = Join-Path $buildDir 'installer\VideoUpscale-0.2.0-Setup.exe'
 if (-not (Test-Path $setupExe)) { throw "Expected installer not found at $setupExe" }
 
 $prodDir = Join-Path $root 'production'
 New-Item -ItemType Directory -Force -Path $prodDir | Out-Null
-Copy-Item -Force $setupExe (Join-Path $prodDir 'VideoUpscale-0.3.0-Setup.exe')
+Copy-Item -Force $setupExe (Join-Path $prodDir 'VideoUpscale-0.2.0-Setup.exe')
 
 $sizeMb = [math]::Round((Get-Item $setupExe).Length / 1MB, 2)
 Write-Host "[installer] DONE -> $setupExe ($sizeMb MB) & copied to $prodDir"

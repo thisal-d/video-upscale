@@ -202,7 +202,7 @@ int WINAPI wWinMain(HINSTANCE hInstance, HINSTANCE, PWSTR, int nCmdShow) {
   RegisterClassExW(&wc);
 
   HWND hwnd = CreateWindowExW(
-      0, wc.lpszClassName, L"VideoUpscale Studio v0.3.0",
+      0, wc.lpszClassName, L"VideoUpscale Studio v0.2.0",
       WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1400, 880,
       nullptr, nullptr, hInstance, nullptr);
 
