@@ -507,6 +507,10 @@
     $("tsTime").value = ts.timeStr;
     $("tsFormat").value = ts.format;
     $("tsPrefix").value = ts.prefixLabel;
+    $("tsPosX").value = Math.round(ts.x * 100);
+    $("valTsX").textContent = `${Math.round(ts.x * 100)}%`;
+    $("tsPosY").value = Math.round(ts.y * 100);
+    $("valTsY").textContent = `${Math.round(ts.y * 100)}%`;
     $("tsScale").value = Math.round(ts.scale * 100);
     $("valTsScale").textContent = `${ts.scale.toFixed(2)}×`;
     $("tsOpacity").value = Math.round(ts.opacity * 100);
@@ -1479,8 +1483,12 @@
     const ny = Math.max(0, Math.min(1, (e.clientY - rect.top) / Math.max(1, rect.height)));
 
     if (drag.kind === "ts_move") {
-      state.timestamp.x = Math.max(0.01, Math.min(0.95, drag.origX + (nx - drag.startX)));
-      state.timestamp.y = Math.max(0.01, Math.min(0.95, drag.origY + (ny - drag.startY)));
+      state.timestamp.x = Math.max(0, Math.min(0.96, drag.origX + (nx - drag.startX)));
+      state.timestamp.y = Math.max(0, Math.min(0.96, drag.origY + (ny - drag.startY)));
+      $("tsPosX").value = Math.round(state.timestamp.x * 100);
+      $("valTsX").textContent = `${Math.round(state.timestamp.x * 100)}%`;
+      $("tsPosY").value = Math.round(state.timestamp.y * 100);
+      $("valTsY").textContent = `${Math.round(state.timestamp.y * 100)}%`;
     } else if (drag.kind === "ov_pin") {
       drag.ov.quad[drag.pinIdx * 2] = nx;
       drag.ov.quad[drag.pinIdx * 2 + 1] = ny;
@@ -2163,6 +2171,14 @@
     $("tsTime").onchange = (e) => { state.timestamp.timeStr = e.target.value; };
     $("tsFormat").onchange = (e) => { state.timestamp.format = e.target.value; };
     $("tsPrefix").oninput = (e) => { state.timestamp.prefixLabel = e.target.value; };
+    $("tsPosX").oninput = (e) => {
+      state.timestamp.x = parseInt(e.target.value, 10) / 100;
+      $("valTsX").textContent = `${e.target.value}%`;
+    };
+    $("tsPosY").oninput = (e) => {
+      state.timestamp.y = parseInt(e.target.value, 10) / 100;
+      $("valTsY").textContent = `${e.target.value}%`;
+    };
     $("tsScale").oninput = (e) => {
       state.timestamp.scale = parseInt(e.target.value, 10) / 100;
       $("valTsScale").textContent = `${state.timestamp.scale.toFixed(2)}×`;
@@ -2193,6 +2209,7 @@
         else if (p === "tr") { ts.x = Math.max(0.03, 0.97 - estW); ts.y = 0.04; }
         else if (p === "bl") { ts.x = 0.03; ts.y = Math.max(0.04, 0.96 - estH); }
         else if (p === "br") { ts.x = Math.max(0.03, 0.97 - estW); ts.y = Math.max(0.04, 0.96 - estH); }
+        syncTsInspector();
       };
     });
 
