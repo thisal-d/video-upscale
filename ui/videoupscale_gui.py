@@ -16,6 +16,7 @@ import tkinter as tk
 from pathlib import Path
 from tkinter import filedialog, messagebox, scrolledtext, ttk
 
+from watermark_editor import WatermarkEditorDialog
 from watermark_runner import parse_roi_text, run_watermark_removal
 
 
@@ -112,6 +113,8 @@ class VideoUpscaleApp:
         self.output_dir = tk.StringVar(value=str(Path.home() / "Videos" / "VideoUpscale_Output"))
 
         # Watermark removers
+        self.wm_only_var = tk.BooleanVar(value=False)
+
         self.wm_dola_on = tk.BooleanVar(value=False)
         self.wm_dola_method = tk.StringVar(value="inpaint")
         self.wm_dola_roi = tk.StringVar(value="")
@@ -119,6 +122,10 @@ class VideoUpscaleApp:
         self.wm_gemini_on = tk.BooleanVar(value=False)
         self.wm_gemini_method = tk.StringVar(value="inpaint")
         self.wm_gemini_roi = tk.StringVar(value="")
+
+        self.wm_custom_on = tk.BooleanVar(value=False)
+        self.wm_custom_method = tk.StringVar(value="inpaint")
+        self.wm_custom_roi = tk.StringVar(value="")
 
         self.wm_save_clean = tk.BooleanVar(value=False)
 
@@ -205,59 +212,97 @@ class VideoUpscaleApp:
         # ---- 2. Watermark Removers ----
         wm_lf = ttk.LabelFrame(
             body,
-            text="2. Watermark Removers (Optional Pre-Processing — Enable / Disable)",
+            text="2. Watermark Removers (Standalone Watermark-Only OR Pre-Processing)",
             style="Section.TLabelframe",
             padding=8,
         )
         wm_lf.pack(fill="x", pady=(0, 8))
 
+        wm_mode_row = ttk.Frame(wm_lf)
+        wm_mode_row.pack(fill="x", pady=(0, 6))
+        ttk.Checkbutton(
+            wm_mode_row,
+            text="Watermark Removal Only (no upscaling, no denoising/sharpening, no other video changes)",
+            variable=self.wm_only_var,
+            command=self._on_wm_only_toggled,
+        ).pack(side="left")
+
         # Dola row
         d_row = ttk.Frame(wm_lf)
         d_row.pack(fill="x", pady=(0, 4))
         ttk.Checkbutton(
-            d_row, text="Enable Dola AI Watermark Remover", variable=self.wm_dola_on,
+            d_row, text="Dola AI Watermark", variable=self.wm_dola_on, width=22,
             command=self._update_job_summary
         ).pack(side="left")
-        ttk.Label(d_row, text="Method:").pack(side="left", padx=(16, 4))
+        ttk.Label(d_row, text="Method:").pack(side="left", padx=(8, 4))
         ttk.Combobox(d_row, textvariable=self.wm_dola_method, values=["inpaint", "delogo"],
-                     state="readonly", width=9).pack(side="left")
-        ttk.Label(d_row, text="Custom ROI (optional x1 y1 x2 y2):").pack(side="left", padx=(14, 4))
-        ttk.Entry(d_row, textvariable=self.wm_dola_roi, width=20).pack(side="left")
+                     state="readonly", width=13).pack(side="left")
+        ttk.Label(d_row, text="Range (x1 y1 x2 y2):").pack(side="left", padx=(10, 4))
+        ttk.Entry(d_row, textvariable=self.wm_dola_roi, width=24).pack(side="left", fill="x", expand=True)
+        ttk.Button(
+            d_row, text="Select Range / Preview...", command=lambda: self._open_wm_editor("dola")
+        ).pack(side="left", padx=(6, 0))
 
         # Gemini row
         g_row = ttk.Frame(wm_lf)
         g_row.pack(fill="x", pady=(0, 4))
         ttk.Checkbutton(
-            g_row, text="Enable Gemini Sparkle Watermark Remover", variable=self.wm_gemini_on,
+            g_row, text="Gemini Sparkle Watermark", variable=self.wm_gemini_on, width=22,
             command=self._update_job_summary
         ).pack(side="left")
-        ttk.Label(g_row, text="Method:").pack(side="left", padx=(16, 4))
+        ttk.Label(g_row, text="Method:").pack(side="left", padx=(8, 4))
         ttk.Combobox(g_row, textvariable=self.wm_gemini_method, values=["inpaint", "delogo"],
-                     state="readonly", width=9).pack(side="left")
-        ttk.Label(g_row, text="Custom ROI (optional x1 y1 x2 y2):").pack(side="left", padx=(14, 4))
-        ttk.Entry(g_row, textvariable=self.wm_gemini_roi, width=20).pack(side="left")
+                     state="readonly", width=13).pack(side="left")
+        ttk.Label(g_row, text="Range (x1 y1 x2 y2):").pack(side="left", padx=(10, 4))
+        ttk.Entry(g_row, textvariable=self.wm_gemini_roi, width=24).pack(side="left", fill="x", expand=True)
+        ttk.Button(
+            g_row, text="Select Range / Preview...", command=lambda: self._open_wm_editor("gemini")
+        ).pack(side="left", padx=(6, 0))
 
+        # Custom Region row
+        c_row = ttk.Frame(wm_lf)
+        c_row.pack(fill="x", pady=(0, 6))
         ttk.Checkbutton(
+            c_row, text="Custom Region Watermark", variable=self.wm_custom_on, width=22,
+            command=self._update_job_summary
+        ).pack(side="left")
+        ttk.Label(c_row, text="Method:").pack(side="left", padx=(8, 4))
+        ttk.Combobox(c_row, textvariable=self.wm_custom_method, values=["inpaint", "inpaint_bright", "delogo"],
+                     state="readonly", width=13).pack(side="left")
+        ttk.Label(c_row, text="Range (x1 y1 x2 y2):").pack(side="left", padx=(10, 4))
+        ttk.Entry(c_row, textvariable=self.wm_custom_roi, width=24).pack(side="left", fill="x", expand=True)
+        ttk.Button(
+            c_row, text="Select Range / Preview...", command=lambda: self._open_wm_editor("custom")
+        ).pack(side="left", padx=(6, 0))
+
+        self.wm_save_clean_chk = ttk.Checkbutton(
             wm_lf,
-            text="Also save 1× watermark-cleaned video to output folder (useful when comparing)",
+            text="Also save 1× watermark-cleaned video to output folder (when upscaling)",
             variable=self.wm_save_clean,
             command=self._update_job_summary,
-        ).pack(anchor="w")
+        )
+        self.wm_save_clean_chk.pack(anchor="w")
 
         # ---- 3. Scales & Algorithms (Multi-output) ----
         sa_frame = ttk.Frame(body)
         sa_frame.pack(fill="x", pady=(0, 8))
 
+        self._upscale_only_widgets: list[ttk.Widget] = []
+
         sc_lf = ttk.LabelFrame(sa_frame, text="3. Output Scale(s)", style="Section.TLabelframe", padding=8)
         sc_lf.pack(side="left", fill="both", expand=True, padx=(0, 4))
         for s, label, _ in SCALES:
-            ttk.Checkbutton(
+            cb = ttk.Checkbutton(
                 sc_lf, text=label, variable=self.scale_vars[s], command=self._update_job_summary
-            ).pack(anchor="w", pady=1)
+            )
+            cb.pack(anchor="w", pady=1)
+            self._upscale_only_widgets.append(cb)
         ttk.Separator(sc_lf, orient="horizontal").pack(fill="x", pady=6)
-        ttk.Checkbutton(
+        prog_chk = ttk.Checkbutton(
             sc_lf, text="Progressive 2× stages (for 4× / 8×)", variable=self.progressive_var
-        ).pack(anchor="w")
+        )
+        prog_chk.pack(anchor="w")
+        self._upscale_only_widgets.append(prog_chk)
         ttk.Checkbutton(
             sc_lf, text="Preview Mode (first 24 frames only)", variable=self.preview_var
         ).pack(anchor="w", pady=(2, 0))
@@ -270,9 +315,11 @@ class VideoUpscaleApp:
         )
         al_lf.pack(side="left", fill="both", expand=True, padx=(4, 0))
         for key, label, _ in ALGORITHMS:
-            ttk.Checkbutton(
+            cb = ttk.Checkbutton(
                 al_lf, text=label, variable=self.algo_vars[key], command=self._update_job_summary
-            ).pack(anchor="w", pady=1)
+            )
+            cb.pack(anchor="w", pady=1)
+            self._upscale_only_widgets.append(cb)
 
         # ---- 4. Quality & Encoder Settings ----
         set_lf = ttk.LabelFrame(body, text="5. Enhancement & Encoding Settings", style="Section.TLabelframe", padding=8)
@@ -289,19 +336,24 @@ class VideoUpscaleApp:
         preset_cb.bind("<<ComboboxSelected>>", self._on_preset_changed)
 
         ttk.Label(r1, text="Denoise:").pack(side="left")
-        ttk.Combobox(r1, textvariable=self.denoise_var, values=["auto", "on", "off"],
-                     state="readonly", width=7).pack(side="left", padx=(4, 12))
+        denoise_cb = ttk.Combobox(r1, textvariable=self.denoise_var, values=["auto", "on", "off"],
+                                  state="readonly", width=7)
+        denoise_cb.pack(side="left", padx=(4, 12))
 
         ttk.Label(r1, text="Deblock:").pack(side="left")
-        ttk.Combobox(r1, textvariable=self.deblock_var, values=["auto", "on", "off"],
-                     state="readonly", width=7).pack(side="left", padx=(4, 12))
+        deblock_cb = ttk.Combobox(r1, textvariable=self.deblock_var, values=["auto", "on", "off"],
+                                  state="readonly", width=7)
+        deblock_cb.pack(side="left", padx=(4, 12))
 
         ttk.Label(r1, text="Sharpen:").pack(side="left")
-        ttk.Scale(r1, from_=0.0, to=1.0, variable=self.sharpen_var, length=100,
-                  command=lambda _: self.sharpen_lbl.config(text=f"{self.sharpen_var.get():.2f}")).pack(side="left", padx=4)
+        sharpen_sc = ttk.Scale(r1, from_=0.0, to=1.0, variable=self.sharpen_var, length=100,
+                               command=lambda _: self.sharpen_lbl.config(text=f"{self.sharpen_var.get():.2f}"))
+        sharpen_sc.pack(side="left", padx=4)
         self.sharpen_lbl = ttk.Label(r1, text=f"{self.sharpen_var.get():.2f}", width=4)
         self.sharpen_lbl.pack(side="left")
-        ttk.Checkbutton(r1, text="Halo Suppression", variable=self.halo_var).pack(side="left", padx=(8, 0))
+        halo_chk = ttk.Checkbutton(r1, text="Halo Suppression", variable=self.halo_var)
+        halo_chk.pack(side="left", padx=(8, 0))
+        self._upscale_only_widgets.extend([preset_cb, denoise_cb, deblock_cb, sharpen_sc, halo_chk])
 
         r2 = ttk.Frame(set_lf)
         r2.pack(fill="x")
@@ -454,16 +506,99 @@ class VideoUpscaleApp:
     def _selected_algos(self) -> list[str]:
         return [k for k, v in self.algo_vars.items() if v.get()]
 
+    def _on_wm_only_toggled(self) -> None:
+        wm_only = self.wm_only_var.get()
+        for w in self._upscale_only_widgets:
+            if isinstance(w, ttk.Combobox):
+                w.configure(state="disabled" if wm_only else "readonly")
+            else:
+                w.configure(state="disabled" if wm_only else "normal")
+        self.wm_save_clean_chk.configure(state="disabled" if wm_only else "normal")
+        if hasattr(self, "start_btn"):
+            self.start_btn.configure(text="Remove Watermark(s) Only" if wm_only else "Start Processing")
+        self._update_job_summary()
+
+    def _open_wm_editor(self, kind: str) -> None:
+        sel = self.input_listbox.curselection()
+        if sel:
+            video_path = self.input_files[sel[0]]
+        elif self.input_files:
+            video_path = self.input_files[0]
+        else:
+            picked = filedialog.askopenfilename(
+                title="Select a Video for Watermark Range & Preview",
+                filetypes=[("Video files", "*.mp4 *.mkv *.mov *.avi *.webm"), ("All files", "*.*")],
+            )
+            if not picked:
+                return
+            self.input_files.append(picked)
+            self.input_listbox.insert("end", picked)
+            if len(self.input_files) == 1:
+                self.output_dir.set(str(Path(picked).parent / "upscaled_outputs"))
+            self._update_job_summary()
+            video_path = picked
+
+        method_map = {
+            "dola": self.wm_dola_method.get(),
+            "gemini": self.wm_gemini_method.get(),
+            "custom": self.wm_custom_method.get(),
+        }
+        roi_map = {
+            "dola": self.wm_dola_roi.get(),
+            "gemini": self.wm_gemini_roi.get(),
+            "custom": self.wm_custom_roi.get(),
+        }
+
+        def _apply(applied_kind: str, applied_method: str, applied_roi: str) -> None:
+            if applied_kind == "dola":
+                self.wm_dola_on.set(True)
+                self.wm_dola_method.set(applied_method)
+                self.wm_dola_roi.set(applied_roi)
+            elif applied_kind == "gemini":
+                self.wm_gemini_on.set(True)
+                self.wm_gemini_method.set(applied_method)
+                self.wm_gemini_roi.set(applied_roi)
+            else:
+                self.wm_custom_on.set(True)
+                self.wm_custom_method.set(applied_method)
+                self.wm_custom_roi.set(applied_roi)
+            self._log(f"[Watermark Range] {applied_kind} ({applied_method}) -> ROI: {applied_roi}")
+            self._update_job_summary()
+
+        WatermarkEditorDialog(
+            self.root,
+            video_path=video_path,
+            initial_kind=kind,
+            initial_method=method_map.get(kind, "inpaint"),
+            initial_roi_text=roi_map.get(kind, ""),
+            on_apply=_apply,
+        )
+
     def _update_job_summary(self) -> None:
         nv = len(self.input_files)
-        ns = len(self._selected_scales())
-        na = len(self._selected_algos())
-        total = nv * ns * na
         wm = []
         if self.wm_dola_on.get():
             wm.append("Dola")
         if self.wm_gemini_on.get():
             wm.append("Gemini")
+        if self.wm_custom_on.get():
+            wm.append("Custom")
+
+        if self.wm_only_var.get():
+            wm_list = " + ".join(wm) if wm else "none selected"
+            self.summary_var.set(
+                f"Queue: {nv} video(s) — Watermark Removal Only ({wm_list}) — no upscaling or enhancement"
+            )
+            return
+
+        ns = len(self._selected_scales())
+        na = len(self._selected_algos())
+        if wm and (ns == 0 and na == 0):
+            self.summary_var.set(
+                f"Queue: {nv} video(s) — Watermark Removal Only ({' + '.join(wm)}) — no upscaling"
+            )
+            return
+        total = nv * ns * na
         wm_txt = f" | Watermark removal: {' + '.join(wm)}" if wm else ""
         self.summary_var.set(
             f"Queue: {nv} video(s) × {ns} scale(s) × {na} algorithm(s) = {total} upscaled output(s){wm_txt}"
@@ -497,20 +632,42 @@ class VideoUpscaleApp:
         self.root.after(100, self._poll_queue)
 
     def _start(self) -> None:
-        if not self.cli_exe:
-            messagebox.showerror("Engine Missing", "videoupscale.exe was not found.")
-            return
+        wm_only = self.wm_only_var.get()
+        any_wm = self.wm_dola_on.get() or self.wm_gemini_on.get() or self.wm_custom_on.get()
+
         if not self.input_files:
             messagebox.showwarning("No Input", "Please add at least one input video.")
             return
-        scales = self._selected_scales()
-        algos = self._selected_algos()
-        if not scales or not algos:
-            messagebox.showwarning("Selection Required", "Select at least one Scale and one Algorithm.")
-            return
+
+        if not wm_only:
+            scales = self._selected_scales()
+            algos = self._selected_algos()
+            if any_wm and not scales and not algos:
+                # User enabled watermark removal and unchecked all scales & algorithms -> run watermark-only automatically
+                wm_only = True
+            elif not self.cli_exe:
+                messagebox.showerror("Engine Missing", "videoupscale.exe was not found.")
+                return
+            elif not scales or not algos:
+                messagebox.showwarning(
+                    "Selection Required",
+                    "Select at least one Scale and one Algorithm — or check 'Watermark Removal Only' in Section 2.",
+                )
+                return
+        if wm_only:
+            if not any_wm:
+                messagebox.showwarning(
+                    "Watermark Remover Required",
+                    "Enable at least one watermark remover (Dola AI, Gemini Sparkle, or Custom Region).",
+                )
+                return
+            scales = []
+            algos = []
+
         try:
             dola_roi = parse_roi_text(self.wm_dola_roi.get()) if self.wm_dola_on.get() else None
             gemini_roi = parse_roi_text(self.wm_gemini_roi.get()) if self.wm_gemini_on.get() else None
+            custom_roi = parse_roi_text(self.wm_custom_roi.get()) if self.wm_custom_on.get() else None
         except ValueError as exc:
             messagebox.showerror("Invalid ROI", str(exc))
             return
@@ -521,6 +678,7 @@ class VideoUpscaleApp:
         cfg = {
             "inputs": list(self.input_files),
             "out_dir": out_dir,
+            "wm_only": wm_only,
             "scales": scales,
             "algos": algos,
             "wm_dola": self.wm_dola_on.get(),
@@ -529,7 +687,10 @@ class VideoUpscaleApp:
             "wm_gemini": self.wm_gemini_on.get(),
             "wm_gemini_method": self.wm_gemini_method.get(),
             "wm_gemini_roi": gemini_roi,
-            "wm_save_clean": self.wm_save_clean.get(),
+            "wm_custom": self.wm_custom_on.get(),
+            "wm_custom_method": self.wm_custom_method.get(),
+            "wm_custom_roi": custom_roi,
+            "wm_save_clean": True if wm_only else self.wm_save_clean.get(),
             "preset": self.preset_var.get(),
             "denoise": self.denoise_var.get(),
             "deblock": self.deblock_var.get(),
@@ -551,7 +712,10 @@ class VideoUpscaleApp:
         self.overall_pct.set(0.0)
         self.job_pct.set(0.0)
         self._log("=" * 64)
-        self._log(f"[Batch Start] {len(cfg['inputs'])} input(s), scales={scales}, algos={algos}")
+        if wm_only:
+            self._log(f"[Batch Start] Watermark Removal Only — {len(cfg['inputs'])} input(s), no upscaling/enhancement")
+        else:
+            self._log(f"[Batch Start] {len(cfg['inputs'])} input(s), scales={scales}, algos={algos}")
 
         self.worker_thread = threading.Thread(target=self._run_batch, args=(cfg,), daemon=True)
         self.worker_thread.start()
@@ -574,8 +738,13 @@ class VideoUpscaleApp:
         tmp_files: list[Path] = []
 
         # Calculate total steps: watermark steps per video + upscale jobs
-        wm_steps_per_video = (1 if cfg["wm_dola"] else 0) + (1 if cfg["wm_gemini"] else 0)
-        total_steps = len(cfg["inputs"]) * (wm_steps_per_video + len(cfg["scales"]) * len(cfg["algos"]))
+        wm_steps_per_video = (
+            (1 if cfg["wm_dola"] else 0)
+            + (1 if cfg["wm_gemini"] else 0)
+            + (1 if cfg["wm_custom"] else 0)
+        )
+        upscale_steps_per_video = 0 if cfg["wm_only"] else (len(cfg["scales"]) * len(cfg["algos"]))
+        total_steps = len(cfg["inputs"]) * (wm_steps_per_video + upscale_steps_per_video)
         done_steps = 0
 
         def advance_step():
@@ -591,14 +760,18 @@ class VideoUpscaleApp:
                 stem = in_path.stem
                 effective_input = in_path
                 wm_tag = ""
+                prev_tag = "_preview" if cfg["preview"] else ""
+                max_frames = 24 if cfg["preview"] else None
 
-                # Optional Watermark Pre-Pass (runs once per input video)
-                if cfg["wm_dola"] or cfg["wm_gemini"]:
+                # Optional / Standalone Watermark Pass (runs once per input video)
+                if cfg["wm_dola"] or cfg["wm_gemini"] or cfg["wm_custom"]:
                     wm_steps: list[tuple[str, str, tuple | None]] = []
                     if cfg["wm_dola"]:
                         wm_steps.append(("dola", cfg["wm_dola_method"], cfg["wm_dola_roi"]))
                     if cfg["wm_gemini"]:
                         wm_steps.append(("gemini", cfg["wm_gemini_method"], cfg["wm_gemini_roi"]))
+                    if cfg["wm_custom"]:
+                        wm_steps.append(("custom", cfg["wm_custom_method"], cfg["wm_custom_roi"]))
 
                     wm_tag = "_clean"
                     cur_src = str(in_path)
@@ -607,7 +780,13 @@ class VideoUpscaleApp:
                             break
                         is_last_wm = idx == len(wm_steps) - 1
                         if is_last_wm and cfg["wm_save_clean"]:
-                            dest = cfg["out_dir"] / f"{stem}_clean.mp4"
+                            dest = cfg["out_dir"] / f"{stem}_clean{prev_tag}.mp4"
+                            if dest.exists() and not cfg["overwrite"]:
+                                self.ui_queue.put(("log", f"[Skip] Output already exists: {dest}"))
+                                cur_src = str(dest)
+                                effective_input = dest
+                                advance_step()
+                                continue
                         else:
                             fd, tmp_name = tempfile.mkstemp(suffix=f"_{kind}.mp4")
                             os.close(fd)
@@ -630,16 +809,22 @@ class VideoUpscaleApp:
                             roi_override=roi,
                             progress_cb=_wm_prog,
                             cancel_check=self.cancel_event.is_set,
+                            codec=cfg["codec"],
+                            crf=cfg["crf"],
+                            enc_preset=cfg["enc_preset"] if is_last_wm else "fast",
+                            copy_audio=cfg["copy_audio"] if is_last_wm else False,
+                            max_frames=max_frames,
+                            audio_source_path=str(in_path),
                         )
                         cur_src = str(dest)
                         effective_input = dest
                         if is_last_wm and cfg["wm_save_clean"]:
                             outputs_created.append(str(dest))
-                            self.ui_queue.put(("log", f"[OK] Saved 1x cleaned video: {dest}"))
+                            self.ui_queue.put(("log", f"[OK] Saved 1x watermark-cleaned video: {dest}"))
                         advance_step()
 
-                if self.cancel_event.is_set():
-                    break
+                if self.cancel_event.is_set() or cfg["wm_only"]:
+                    continue
 
                 # Upscale matrix: scales x algos
                 for scale in cfg["scales"]:

@@ -89,7 +89,8 @@ powershell -ExecutionPolicy Bypass -File scripts\build_installer.ps1
 
 The GUI supports:
 - Multi-video input queue + video quality inspection (`analyze`)
-- Optional **Dola AI** & **Gemini Sparkle** watermark removal pre-passes (`inpaint` / `delogo`, custom ROI, enable/disable)
+- **Standalone Watermark Removal Only** mode (removes watermarks with zero upscaling, denoising, or other video changes) or optional pre-pass before upscaling
+- **Dola AI**, **Gemini Sparkle**, & **Custom Region** watermark removers (`inpaint` / `inpaint_bright` / `delogo`) with an interactive **Visual Range Selector & Single-Frame Original vs. Preview** editor (drag box on any frame, scrub frames, zoom ROI close-up)
 - Multi-select **Output Scales** (`2×`, `3×`, `4×`, `8×`) and **Algorithms** (`mfsr`, `ibp`, `edge`, `tyranox_crazy` ("Tyranox - crazy"), `tyranox_edge`, `tyranox_smooth`, `lanczos`, `bicubic`, `bilinear`, `nearest`) to generate multiple comparison outputs in one click
 - Presets (`quality`, `balanced`, `fast`), denoise/deblock/sharpen/halo suppression, CRF/codec/backend settings, 24-frame preview mode, live progress bars, and cancellation
 
